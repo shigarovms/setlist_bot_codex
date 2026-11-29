@@ -17,11 +17,19 @@ from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.staffing import Staffing
 from setlist_bot.application.workspace_timing import TIMING_KIND, schedule_timing, timing_rows
 from setlist_bot.domain.concerts import today
-from setlist_bot.domain.entities import Concert, DeploymentIdentity, GigInvitation, GigSlot, Outbox
+from setlist_bot.domain.entities import (
+    ChatBinding,
+    Concert,
+    DeploymentIdentity,
+    GigInvitation,
+    GigSlot,
+    Outbox,
+    RuntimeStatus,
+    now,
+)
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.main import deliver_one_outbox
 from setlist_bot.miniapp.app import create_app
-from setlist_bot.transport.controller import Controller
 from setlist_bot.transport.performance_timing import timing_response
 
 ROWS = [
@@ -67,7 +75,8 @@ async def test_timing_permissions_manual_notification_and_scheduled_deduplicatio
         empty = await get(client, 1, "timing", **scope)
         assert not empty["rows"] and empty["admin"] and empty["editor"]
         assert not (await get(client, 3, "timing", **scope))["editor"]
-        await get(client, 2, "timing", 403, **scope)
+        member_view = await get(client, 2, "timing", **scope)
+        assert not member_view["ready"] and not member_view["editor"]
         await get(client, 1, "timing", 403, **{**scope, "band": str(world.other.id)})
         admin = await post(client, 1, "open_repertoire", {"band": str(group)})
         settings_payload = {
@@ -91,16 +100,29 @@ async def test_timing_permissions_manual_notification_and_scheduled_deduplicatio
             concert.id,
             rows=[{key: row[key] for key in ("start", "end", "label")} for row in ROWS],
             zone="Europe/Berlin",
-            preliminary=True,
+            ready=False,
         )
         state = await get(client, 2, "timing", **scope)
         assert state["editor"] and not state["admin"]
-        assert state["rows"] == ROWS and state["preliminary"]
+        assert state["rows"] == ROWS and not state["ready"]
         guest = await get(client, 3, "timing", **scope)
-        assert guest["rows"] == ROWS and "members" not in guest
+        assert guest["rows"] == []
         member = await post(client, 2, "open_repertoire", {"band": str(group)})
-        saved = await act(client, engine, 2, member, "notify", state, concert.id)
-        assert saved["queued"] == 1
+        await act(client, engine, 2, member, "save", state, concert.id, rows=ROWS, ready=True)
+        state = await get(client, 2, "timing", **scope)
+        assert state["ready"] and (await get(client, 3, "timing", **scope))["rows"] == ROWS
+        saved = await act(
+            client,
+            engine,
+            2,
+            member,
+            "notify",
+            state,
+            concert.id,
+            group_chat=True,
+            direct=True,
+        )
+        assert saved["queued"] == 2
         for hour in (17, 18, 18, 19, 19):
             async with PostgresUnitOfWork(engine) as uow:
                 await schedule_timing(uow.store, group, concert.id, evening(concert, hour))
@@ -109,11 +131,20 @@ async def test_timing_permissions_manual_notification_and_scheduled_deduplicatio
             assert {(m.payload["kind"], m.chat_id) for m in messages} == {
                 ("warning", world.member.telegram_id),
                 ("manual", world.stranger.telegram_id),
+                ("manual", -100),
             }
-            assert all(m.payload["preliminary"] for m in messages)
+        await act(client, engine, 2, member, "hide", state, concert.id)
+        assert (await get(client, 3, "timing", **scope))["rows"] == []
+        fake = ArticleTelegram()
+        async with Bot("123456:TEST", session=fake) as bot:
+            await deliver_one_outbox(bot, engine)
+            await deliver_one_outbox(bot, engine)
+            await deliver_one_outbox(bot, engine)
+        assert not fake.rich_sent
+        assert len(fake.sent) == 1 and fake.sent[0].chat_id == world.member.telegram_id
 
 
-async def test_automatic_send_uses_latest_version_and_empty_timetable_only_warns(engine, world):
+async def test_automatic_send_uses_latest_ready_version_and_draft_only_warns(engine, world):
     group = world.group.id
     concert = world.concert
     scope = {"band": str(group), "performance": str(concert.id)}
@@ -136,7 +167,7 @@ async def test_automatic_send_uses_latest_version_and_empty_timetable_only_warns
             concert.id,
             rows=ROWS[:1],
             zone="Europe/Berlin",
-            preliminary=True,
+            ready=True,
         )
         state = await get(client, 1, "timing", **scope)
         await act(client, engine, 1, admin, "notify", state, concert.id)
@@ -150,20 +181,20 @@ async def test_automatic_send_uses_latest_version_and_empty_timetable_only_warns
             concert.id,
             rows=ROWS,
             zone="Europe/Berlin",
-            preliminary=False,
+            ready=True,
         )
     async with PostgresUnitOfWork(engine) as uow:
         await schedule_timing(uow.store, group, concert.id, evening(concert, 19))
         messages = await uow.store.find(Outbox, concert_id=concert.id, support_kind=TIMING_KIND)
         (automatic,) = [m for m in messages if m.payload["kind"] == "automatic"]
-        assert automatic.payload["rows"] == ROWS and not automatic.payload["preliminary"]
+        assert automatic.payload["rows"] == ROWS
         for sent in (m for m in messages if m.payload["kind"] in {"manual", "automatic"}):
             rendered = timing_response(world.group, concert, sent, "ru", "")
             assert "Europe/Berlin" not in rendered.text and "Берлин" not in rendered.text
             assert "17:00" in rendered.text
         assert automatic.chat_id == world.stranger.telegram_id
         empty = await uow.store.get(Concert, world.concert2.id)
-        empty.timing = {"zone": "Europe/Berlin"}
+        empty.timing = {"zone": "Europe/Berlin", "rows": ROWS, "ready": False}
         for hour in (18, 19):
             await schedule_timing(uow.store, group, empty.id, evening(empty, hour))
         empty_messages = await uow.store.find(Outbox, concert_id=empty.id, support_kind=TIMING_KIND)
@@ -208,7 +239,7 @@ async def test_performance_template_copies_schedule_and_lineup_without_inviting(
     async with PostgresUnitOfWork(engine) as uow:
         (event,) = await uow.store.find(Concert, template_source_id=past.id)
         assert str(event.id) == created["performance"] and event.id != past.id
-        assert event.timing["rows"] == ROWS and event.timing["preliminary"]
+        assert event.timing["rows"] == ROWS and event.timing["ready"] is False
         assert len(await uow.store.find(GigSlot, concert_id=event.id)) == 1
         assert not await uow.store.find(GigInvitation, concert_id=event.id)
         result, _, approved = await Setlists(uow.store, world.admin).read(group, event.id)
@@ -229,12 +260,10 @@ async def test_timing_warning_buttons_and_delivery_recheck(engine, world, monkey
         assert await deliver_one_outbox(bot, engine)
         (warning,) = telegram.sent
         assert warning.chat_id == world.admin.telegram_id and "19:00" in warning.text
-        send, mark, open_link = [row[0] for row in warning.reply_markup.inline_keyboard]
+        send, open_link = [row[0] for row in warning.reply_markup.inline_keyboard]
         assert open_link.web_app and "view=timing" in open_link.web_app.url
         assert send.callback_data.startswith("pt_send ")
         async with PostgresUnitOfWork(engine) as uow:
-            c = Controller(uow.store, world.admin, world.admin.telegram_id, private=True)
-            assert "предварительный" in (await c.execute(mark.callback_data)).text
             await schedule_timing(uow.store, group, concert.id, evening(concert, 19))
         async with PostgresUnitOfWork(engine) as uow:
             invite = await uow.store.get(GigInvitation, guest.id)
@@ -254,11 +283,10 @@ async def test_timing_uses_city_until_overridden_and_sends_article_with_day_sect
     async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
         state = await get(client, 1, "timing", **scope)
         assert state["zone"] == "Asia/Yekaterinburg" and state["manual_zone"] == ""
-        assert any(choice["label"] == "Екатеринбург" for choice in state["zones"])
+        assert any(choice["label"] == "GMT+05:00 · Екатеринбург" for choice in state["zones"])
+        assert any(choice["label"] == "GMT+05:45 · Катманду" for choice in state["zones"])
         admin = await post(client, 1, "open_repertoire", {"band": str(group)})
-        await act(
-            client, engine, 1, admin, "save", state, event_id, rows=ROWS, zone="", preliminary=False
-        )
+        await act(client, engine, 1, admin, "save", state, event_id, rows=ROWS, zone="", ready=True)
         async with PostgresUnitOfWork(engine) as uow:
             (await uow.store.get(Concert, event_id)).city = "Владивосток"
         state = await get(client, 1, "timing", **scope)
@@ -272,14 +300,14 @@ async def test_timing_uses_city_until_overridden_and_sends_article_with_day_sect
             state,
             event_id,
             rows=ROWS,
-            zone="Europe/Berlin",
-            preliminary=False,
+            zone="+05:45",
+            ready=True,
         )
         async with PostgresUnitOfWork(engine) as uow:
             (await uow.store.get(Concert, event_id)).city = "Самара"
         state = await get(client, 1, "timing", **scope)
-        assert state["zone"] == "Europe/Berlin"
-        assert len(state["zones"]) < 15
+        assert state["zone"] == "+05:45"
+        assert len(state["zones"]) >= 37
         assert (await act(client, engine, 1, admin, "notify", state, event_id))["queued"] == 2
     telegram = ArticleTelegram()
     async with Bot("123456:TEST", session=telegram) as bot:
@@ -294,6 +322,52 @@ async def test_timing_uses_city_until_overridden_and_sends_article_with_day_sect
         ["", "", "01 января 2027"],
         ["00:15", "", "Окончание"],
     ]
+
+
+async def test_ready_timing_is_visible_to_band_and_group_outbox_rechecks_binding(
+    engine, world, monkeypatch
+):
+    await setup_workspace(engine, world)
+    monkeypatch.setenv("MINIAPP_PUBLIC_BASE_URL", "https://example.org")
+    band, event_id = world.group.id, world.concert2.id
+    scope = {"band": str(band), "performance": str(event_id)}
+    async with PostgresUnitOfWork(engine) as uow:
+        uow.store.add(
+            RuntimeStatus(
+                component="bot",
+                state="polling",
+                updated_at=now(),
+                details={"bot_username": "example_bot"},
+            )
+        )
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        admin = await post(client, 1, "open_repertoire", {"band": str(band)})
+        state = await get(client, 1, "timing", **scope)
+        await act(client, engine, 1, admin, "save", state, event_id, rows=ROWS, ready=True)
+        state = await get(client, 1, "timing", **scope)
+        reader = await get(client, 2, "timing", **scope)
+        assert reader["rows"] == ROWS and not reader["editor"]
+        await get(client, 3, "timing", 403, **scope)
+        flags = {"group_chat": True, "direct": False}
+        assert (await act(client, engine, 1, admin, "notify", state, event_id, **flags))[
+            "queued"
+        ] == 1
+        telegram = ArticleTelegram()
+        async with Bot("123456:TEST", session=telegram) as bot:
+            assert await deliver_one_outbox(bot, engine)
+            (sent,) = telegram.rich_sent
+            assert sent.chat_id == -100
+            assert sent.reply_markup.inline_keyboard[-1][0].url.endswith(
+                f"?startapp=ws_timing_{band.hex}_{event_id.hex}"
+            )
+            assert (await act(client, engine, 1, admin, "notify", state, event_id, **flags))[
+                "queued"
+            ] == 1
+            async with PostgresUnitOfWork(engine) as uow:
+                (binding,) = await uow.store.find(ChatBinding, group_id=band)
+                binding.chat_id = -300
+            assert not await deliver_one_outbox(bot, engine)
+            assert len(telegram.rich_sent) == 1
 
 
 def test_timing_keeps_entered_order_and_accepts_existing_precise_times():

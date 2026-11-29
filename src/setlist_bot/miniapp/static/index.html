@@ -42,7 +42,6 @@
           </details>
         </div>
         <p id="event"></p>
-        <p id="private-note">Сохраняется только личный черновик.</p>
         <div class="timing">
           <strong id="total">00:00</strong><span aria-hidden="true">/</span><span id="planned"></span>
           <button id="planned-edit" type="button" hidden aria-haspopup="dialog"></button>
@@ -63,10 +62,6 @@
       <div class="toolbar" id="shared-editor-actions" hidden>
         <button id="load-personal" type="button" hidden>Мой черновик</button>
         <button id="save-shared" type="button" hidden>Сохранить сет-лист как общий</button>
-      </div>
-      <div class="toolbar editor-tools">
-        <button id="undo" aria-label="Отменить последнее действие" disabled>↶ Отменить</button>
-        <button id="add-pause">＋ Пауза</button>
       </div>
       <div class="workspace">
         <section aria-labelledby="setlist-heading">
@@ -93,7 +88,7 @@
           />
           <div id="catalog-list"></div>
           <p id="catalog-empty" role="status"></p>
-          <button id="add-song" type="button">＋ Добавить песню</button>
+          <button id="add-song" type="button">+ Добавить новую песню</button>
           <nav id="catalog-pages" class="pages">
             <button id="page-prev" aria-label="Предыдущая страница">◀</button
             ><span id="page-label"></span

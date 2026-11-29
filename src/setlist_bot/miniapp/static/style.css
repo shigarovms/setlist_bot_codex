@@ -187,7 +187,7 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
   gap: var(--control-gap);
   margin-block: var(--section-gap);
 }
-:is(.workspace-nav, .toolbar):not(.section-tabs, .inline-pager, .editor-tools, .shared-actions)
+:is(.workspace-nav, .toolbar):not(.section-tabs, .inline-pager, .shared-actions)
   > :nth-child(odd of :not([hidden])):nth-last-child(1 of :not([hidden])) {
   grid-column: 1 / -1;
 }
@@ -534,7 +534,6 @@ nav span {
   width: 100%;
   margin-block: 0;
 }
-.editor-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .section-heading {
   display: flex;
   align-items: center;
@@ -542,6 +541,7 @@ nav span {
   gap: 8px;
 }
 .section-heading h2 { scroll-margin-top: calc(var(--safe-top) + 10px); }
+#setlist-heading { font-size: 1.625rem; }
 .section-heading button { font-size: 14px; }
 .workspace { display: block; }
 @media (min-width: 800px) and (min-height: 521px) {
@@ -576,6 +576,7 @@ ol {
   color: var(--hint);
   font-variant-numeric: tabular-nums;
 }
+.catalog-entry { background: transparent; }
 .song-name {
   flex: 1;
   min-width: 0;
@@ -671,6 +672,10 @@ body.search-active #catalog::after {
   height: 100vh;
   height: 100dvh;
 }
+@media (max-width: 799px) {
+  body.search-active #add-pause-bottom { margin-block: 4px; padding-block: 5px; }
+  body.search-keyboard #catalog .section-heading { display: none; }
+}
 .drop-before {
   box-shadow: 0 -4px 0 var(--button);
 }
@@ -705,7 +710,6 @@ footer {
   border-top: 1px solid var(--line);
   z-index: 3;
 }
-#private-note { color: var(--hint); font-size: 14px; }
 footer p {
   grid-column: 1/-1;
   font-size: 12px;
@@ -875,6 +879,48 @@ pre {
   padding: 0;
   min-inline-size: 0;
 }
+.timing-readiness, .timing-zone-field {
+  display: flex;
+  min-block-size: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--control-gap);
+}
+.timing-zone-field label { flex: none; margin: 0; }
+.timing-zone-field select { inline-size: min(62%, 230px); }
+.timing-readiness input[role="switch"] {
+  appearance: none;
+  flex: 0 0 50px;
+  min-height: 0;
+  inline-size: 50px;
+  block-size: 30px;
+  padding: 0;
+  margin: 0;
+  border-radius: 20px;
+  position: relative;
+  background: var(--line);
+}
+.timing-readiness input[role="switch"]:checked { background: light-dark(#268449, #49a86d); }
+.timing-readiness input[role="switch"]::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+}
+.timing-readiness input[role="switch"]:checked::before { inset-inline-start: 23px; }
+.timing-history { inline-size: 100%; }
+.timing-notify-dialog label {
+  display: flex;
+  min-block-size: 44px;
+  align-items: center;
+  gap: var(--control-gap);
+}
+.timing-notify-dialog label input { flex: none; inline-size: 20px; block-size: 20px; margin: 0; }
+.timing-notify-dialog button { inline-size: 100%; margin-top: var(--control-gap); }
 .timing-table {
   width: 100%;
   table-layout: fixed;
@@ -887,7 +933,8 @@ pre {
   font-size: .8125rem;
 }
 .timing-table th:nth-child(-n + 2) { white-space: nowrap; }
-.timing-swipe-hint { display: block; font-weight: 400; }
+.timing-edit-table th:last-child { white-space: nowrap; }
+.timing-swipe-hint { display: inline-block; margin-inline-start: 3px; font-size: .6875rem; font-weight: 400; }
 .timing-table :is(th, td) {
   padding: 6px 4px;
   border-bottom: 1px solid var(--line);
@@ -896,6 +943,16 @@ pre {
 }
 .timing-table th:nth-child(-n + 2) {
   width: 76px;
+}
+.timing-edit-table th:nth-child(-n + 2) { width: 60px; }
+@media (max-width: 420px) {
+  .timing-edit-table th:nth-child(-n + 2) { width: 48px; }
+  .timing-edit-table :is(th, td) { padding-inline: 2px; }
+  .timing-edit-table th { font-size: .6875rem; }
+  .timing-swipe-hint { font-size: .625rem; letter-spacing: -.15px; }
+}
+@media (max-width: 350px) {
+  .timing-swipe-hint { transform: scaleX(.83); transform-origin: left center; }
 }
 .timing-table .timing-event-row td:nth-child(-n + 2) {
   font-variant-numeric: tabular-nums;
@@ -912,6 +969,7 @@ pre {
 .timing-date { font-weight: 650; }
 .timing-event-fields { position: relative; display: flex; align-items: center; gap: 4px; }
 .timing-remove { flex: 0 0 44px; color: var(--danger); }
+.timing-placeholder .timing-remove { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
   .timing-event-row:not(.timing-revealed) .timing-remove:not(:focus-visible) {
     position: absolute;

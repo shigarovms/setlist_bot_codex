@@ -13,7 +13,7 @@ const words = {
     slots: (count, total) => `Состав · ${count} из ${total} ролей подтверждены`,
     replacements: count => count ? `Открытые подмены · ${count}` : "Подмены · открытых нет",
     setlistReady: "Сет-лист · утверждён", setlistDraft: "Сет-лист · в работе",
-    timingReady: "Тайминг · готов", timingDraft: "Тайминг · предварительный",
+    timingReady: "Тайминг · готов", timingDraft: "Тайминг · черновик",
     timingEmpty: "Тайминг · ещё не готов",
   },
   en: {
@@ -30,7 +30,7 @@ const words = {
     slots: (count, total) => `Lineup · ${count} of ${total} roles confirmed`,
     replacements: count => count ? `Open substitution requests · ${count}` : "Substitutions · none open",
     setlistReady: "Setlist · approved", setlistDraft: "Setlist · in progress",
-    timingReady: "Schedule · ready", timingDraft: "Schedule · preliminary",
+    timingReady: "Schedule · ready", timingDraft: "Schedule · draft",
     timingEmpty: "Schedule · not ready yet",
   },
 };
@@ -71,7 +71,7 @@ export function showReadiness({ root, readiness, approved, language, roster, tim
       roster + slot, readiness.optional || (readiness.configured && readiness.confirmed === readiness.slots)],
     [t.replacements(readiness.replacements), roster + swap, !readiness.replacements],
     [t[approved ? "setlistReady" : "setlistDraft"], "#shared-list", approved],
-    [t[readiness.timing === "ready" ? "timingReady" : readiness.timing === "preliminary" ? "timingDraft" : "timingEmpty"],
+    [t[readiness.timing === "ready" ? "timingReady" : readiness.timing === "draft" ? "timingDraft" : "timingEmpty"],
       timing, readiness.timing === "ready"],
   ];
   const count = labels.filter(([, , ready]) => ready).length;

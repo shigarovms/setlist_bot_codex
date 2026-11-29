@@ -10,7 +10,7 @@ from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.workspace_replacements import active_replacements
 from setlist_bot.application.workspace_roster import WorkspaceRoster
 from setlist_bot.application.workspace_setlists import revision_token
-from setlist_bot.application.workspace_timing import participants
+from setlist_bot.application.workspace_timing import timing_ready
 from setlist_bot.domain.concerts import concert_label, today
 from setlist_bot.domain.entities import (
     CatalogProposal,
@@ -137,12 +137,10 @@ class Workspace:
                 if row.source_id in confirmed.values()
             ]
             filled = sum(slot.id in confirmed for slot in slots)
-            timing_ready = bool(concert.timing.get("rows")) and not concert.timing.get(
-                "preliminary"
-            )
+            ready_timing = timing_ready(concert)
             lineup_ready = concert.lineup_optional or (bool(all_slots) and filled == len(slots))
             readiness = {
-                "ready": lineup_ready and not pending and approved and timing_ready,
+                "ready": lineup_ready and not pending and approved and ready_timing,
                 "slots": len(slots),
                 "configured": bool(all_slots),
                 "confirmed": filled,
@@ -153,8 +151,8 @@ class Workspace:
                 "replacements": len(pending),
                 "replacement": str(pending[0].id) if pending else None,
                 "timing": "ready"
-                if timing_ready
-                else "preliminary"
+                if ready_timing
+                else "draft"
                 if concert.timing.get("rows")
                 else "empty",
             }
@@ -173,11 +171,7 @@ class Workspace:
                 "epoch": concert.lifecycle_version,
             },
             "readiness": readiness,
-            "can_view_timing": (
-                member.role == "admin"
-                or group.timing_coordinator_id == self.user.id
-                or self.user.id in await participants(self.store, group, concert)
-            ),
+            "can_view_timing": True,
             "can_edit_draft": await can_open_draft(groups, group_id),
             "admin": member.role == "admin",
             "setlist": {

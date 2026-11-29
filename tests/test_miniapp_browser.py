@@ -188,11 +188,11 @@ class Browser:
         assert result, selector
 
     async def tap(self, selector):
+        await self.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
         point = await self.js(
             f"(()=>{{const r=document.querySelector({json.dumps(selector)})"
             ".getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()"
         )
-        await self.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
         await self.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
         await self.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
@@ -249,7 +249,6 @@ async def browser_editor_layout(browser):
                 "getComputedStyle(document.querySelector('footer')).position"
             ) == ("static")
         await browser.assert_button_text_fits()
-        await browser.assert_button_rows(".editor-tools")
         await browser.assert_button_rows("#editor footer")
     await browser.call(
         "Emulation.setDeviceMetricsOverride",
@@ -282,7 +281,7 @@ async def browser_initial_background(browser, origin):
         },
     )
     await browser.call("Page.navigate", {"url": start})
-    await browser.wait("document.documentElement.dataset.theme === 'dark'")
+    await browser.wait("document.documentElement?.dataset.theme === 'dark'")
     assert await browser.js("getComputedStyle(document.documentElement).backgroundColor") == (
         "rgb(28, 28, 30)"
     )
@@ -296,7 +295,7 @@ async def browser_initial_background(browser, origin):
     fragment = urlencode({"tgWebAppThemeParams": json.dumps({"bg_color": "#232125"})})
     await browser.call("Page.navigate", {"url": f"{start}&step=launch#{fragment}"})
     await browser.wait("location.search.includes('step=launch')")
-    await browser.wait("document.documentElement.dataset.theme === 'dark'")
+    await browser.wait("document.documentElement?.dataset.theme === 'dark'")
     assert await browser.js("getComputedStyle(document.documentElement).backgroundColor") == (
         "rgb(35, 33, 37)"
     )
@@ -738,8 +737,14 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 """)
                 await browser.click_menu("Тайминг выступления")
                 await browser.wait("!!document.querySelector('.timing-edit-table')")
-                await browser.click_named(".timing-fields button", "Добавить строку")
-                await browser.js("document.activeElement.click()")
+                assert await browser.js("""
+                    document.querySelectorAll('.timing-event-row').length === 1 &&
+                      !!document.querySelector('.timing-placeholder') &&
+                      document.getElementById('workspace-title').textContent.startsWith('Тайминг ')
+                """)
+                await browser.js(
+                    "document.querySelector('.timing-placeholder .timing-time').click()"
+                )
                 await browser.wait("!!document.querySelector('.timing-wheel-dialog[open]')")
                 assert await browser.js("""
                     [...document.querySelectorAll('.timing-wheels > :last-child button')]
@@ -748,7 +753,15 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 """)
                 await browser.click_named(".timing-wheel-dialog button", "55")
                 await browser.click_named(".timing-wheel-dialog button", "Готово")
-                assert await browser.js("document.querySelector('[name=start]').value === '12:55'")
+                assert await browser.js("document.querySelector('[name=start]').value === '10:55'")
+                await browser.js(
+                    "document.querySelector('.timing-placeholder .timing-time').click()"
+                )
+                await browser.wait("""
+                    [...document.querySelectorAll('.timing-wheel button[aria-pressed=true]')]
+                       .map(button => button.textContent).join(':') === '10:55'
+                """)
+                await browser.click_named(".timing-wheel-dialog button", "Закрыть")
                 await browser.js("document.querySelector('.timing-form [name=label]').focus()")
                 await emulate_keyboard(browser, height=360, offset=62)
                 await browser.wait("""
@@ -765,13 +778,18 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     field.dispatchEvent(enter);
                 """)
                 assert await browser.js("""
-                    document.querySelectorAll('.timing-event-row').length === 1
+                    document.querySelectorAll('.timing-event-row').length === 2
                     && document.activeElement.name !== 'label'
                     && document.querySelector('[name=label]').value === 'Сбор'
                     && document.querySelector('th:nth-child(2)').textContent === 'Конец'
                     && document.querySelector('th em').textContent.includes('смахните влево')
                 """)
-                await browser.click_named(".timing-fields button", "Добавить строку")
+                await browser.js("""
+                    {
+                        const field = document.querySelector('.timing-placeholder [name=label]');
+                        field.value = 'Удаляемая строка'; field.dispatchEvent(new Event('input'));
+                    }
+                """)
                 await browser.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
                 assert await browser.js("""
                     (() => {
@@ -787,7 +805,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 """)
                 await browser.js("""
                     (() => {
-                        const row = document.querySelector('.timing-event-row:last-child');
+                        const row = document.querySelectorAll('.timing-event-row')[1];
                         const field = row.querySelector('[name=label]');
                         const primary = { pointerType: 'touch', pointerId: 8, isPrimary: true,
                             clientY: 200, bubbles: true };
@@ -800,17 +818,42 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     })()
                 """)
                 assert await browser.js("""
-                    document.querySelectorAll('.timing-event-row').length === 2
+                    document.querySelectorAll('.timing-event-row').length === 3
                       && !!document.querySelector('.timing-revealed .timing-remove')
                 """)
                 await browser.tap(".timing-revealed .timing-remove")
-                await browser.wait("document.querySelectorAll('.timing-event-row').length === 1")
+                await browser.wait("document.querySelectorAll('.timing-event-row').length === 2")
                 await browser.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
+                await browser.js(
+                    "document.querySelector('.timing-readiness [role=switch]').click()"
+                )
+                await process_catalog_request(engine)
+                await browser.wait("!!document.querySelector('.timing-notify-dialog[open]')")
+                assert await browser.js("""
+                    document.querySelector('.timing-readiness input').checked &&
+                      document.querySelectorAll('.timing-notify-dialog input').length === 2 &&
+                      document.querySelector('.timing-notify-dialog button.primary').disabled
+                """)
+                await browser.click_named(".timing-notify-dialog button", "Без рассылки")
+                await browser.click_named(".timing-form button", "Оповестить")
+                await browser.wait("!!document.querySelector('.timing-notify-dialog[open]')")
+                await browser.click_named(".timing-notify-dialog button", "Без рассылки")
+                await browser.js(
+                    "document.querySelector('.timing-readiness [role=switch]').click()"
+                )
+                await process_catalog_request(engine)
+                await browser.wait(
+                    "document.querySelector('.timing-form [role=status]').textContent"
+                    ".includes('скрыт')"
+                )
                 await browser.click_back("Назад")
                 await browser.wait("!!document.getElementById('readiness-title')")
                 await browser.click_menu("Тайминг выступления")
                 await browser.wait("!!document.querySelector('.timing-edit-table')")
-                assert await browser.js("!document.querySelector('.timing-edit-table tbody tr')")
+                assert await browser.js("""
+                    document.querySelectorAll('.timing-event-row').length === 2 &&
+                      !document.querySelector('.timing-readiness input').checked
+                """)
                 await browser.click_back("Назад")
                 await browser.wait("!!document.getElementById('readiness-title')")
                 await browser.assert_button_rows("#workspace-content > .toolbar")
@@ -867,7 +910,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.click_named("#workspace-content button", "🎵 Открыть редактор")
                 await browser.wait("!document.getElementById('save-shared').hidden")
                 await browser.js("""
-                    document.getElementById('add-pause').click();
+                    document.getElementById('add-pause-bottom').click();
                     document.getElementById('pause-value').value = '1';
                     document.getElementById('pause-text').value = 'Пауза для настройки';
                     document.getElementById('pause-form').requestSubmit();
@@ -1091,7 +1134,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 return
             await browser.wait("document.querySelectorAll('.catalog-entry').length===2")
             assert await browser.js(
-                "document.getElementById('undo').nextElementSibling.id==='add-pause' && "
+                "!document.querySelector('#undo, #add-pause, #private-note') && "
                 "!!document.getElementById('average-pause').closest('.action-menu')"
             )
             assert (
@@ -1101,8 +1144,8 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             assert await browser.js("document.getElementById('older').textContent") == "История"
             assert await browser.js("document.getElementById('newer').hidden")
             assert await browser.js("document.getElementById('save').hidden")
-            assert await browser.js(
-                "document.getElementById('undo').ariaLabel === 'Отменить последнее действие'"
+            assert await browser.js("document.getElementById('add-song').textContent") == (
+                "+ Добавить новую песню"
             )
             assert not await browser.js("!!document.querySelector('#remove-zone, [data-remove]')")
             assert (
@@ -1158,15 +1201,18 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "mobile": True,
                 },
             )
-            # RU/EN: Native touch must still add a song while closing the search keyboard.
+            # Native touch adds a result while keeping the search field active.
             await browser.js("document.getElementById('search').focus()")
             await browser.call("Input.insertText", {"text": "Ком"})
             await browser.wait("document.querySelectorAll('.catalog-entry').length===1")
-            search_at_top = (
-                "Math.abs(document.getElementById('search').getBoundingClientRect().top"
-                "-(visualViewport?.offsetTop ?? 0)-12)<2"
-            )
-            await browser.wait(search_at_top)
+            search_has_room = """
+                (() => {
+                    const field = document.getElementById('search').getBoundingClientRect();
+                    return field.top > visualViewport.offsetTop + 12
+                       && field.bottom < visualViewport.offsetTop + visualViewport.height - 44;
+                })()
+            """
+            await browser.wait(search_has_room)
             await browser.js("document.getElementById('search').click()")
             assert await browser.js("document.getElementById('search').value") == "Ком"
             await browser.call(
@@ -1178,16 +1224,24 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "mobile": True,
                 },
             )
-            await browser.wait(search_at_top)
-            await browser.js("window.originalAdd = document.querySelector('.catalog-entry .add')")
+            await browser.wait(search_has_room)
+            await browser.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+            await browser.wait("""
+                (() => {
+                    const field = document.getElementById('search');
+                    const add = document.querySelector('.catalog-entry .add');
+                    if (!add || field.value !== 'Ком' || document.activeElement !== field)
+                        return false;
+                    const rect = add.getBoundingClientRect();
+                    const hit = document.elementFromPoint(
+                        rect.x + rect.width / 2, rect.y + rect.height / 2,
+                    );
+                    return add.contains(hit);
+                })()
+            """)
             await browser.tap(".catalog-entry .add")
             await browser.wait("document.querySelectorAll('#setlist li').length===1")
-            assert await browser.js(
-                "window.originalAdd === document.querySelector('.catalog-entry .add')"
-            )
-            assert await browser.js("document.activeElement.id!=='search'")
-            assert await browser.js("document.getElementById('search').value") == "Ком"
-            await browser.js("document.getElementById('search').focus()")
+            assert await browser.js("document.activeElement.id==='search'")
             assert await browser.js("document.getElementById('search').value") == ""
             await browser.call("Input.insertText", {"text": "Мел"})
             await browser.wait(
@@ -1207,7 +1261,41 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             assert await browser.js("document.getElementById('search').value") == ""
             await browser.call("Input.insertText", {"text": "Ком"})
             await browser.js("document.querySelector('.add').click()")
-            assert await browser.js("document.activeElement.id!=='search'")
+            await browser.wait("""
+                document.activeElement.id === 'search' && !document.activeElement.value &&
+                  document.querySelectorAll('#setlist .entry').length === 2
+            """)
+            await emulate_keyboard(browser, height=360, offset=62)
+            await browser.wait("""
+                (() => {
+                    const rows = document.querySelectorAll('#setlist .entry');
+                    return rows[0].getBoundingClientRect().top >= visualViewport.offsetTop
+                       && rows[1].getBoundingClientRect().bottom <
+                          document.activeElement.getBoundingClientRect().top
+                       && document.activeElement.getBoundingClientRect().bottom + 44 <=
+                          visualViewport.offsetTop + visualViewport.height;
+                })()
+            """)
+            search_top = await browser.js("document.activeElement.getBoundingClientRect().top")
+            await browser.call("Input.insertText", {"text": "Мел"})
+            await browser.js("document.querySelector('.catalog-entry .add').click()")
+            await browser.wait(f"""
+                document.querySelectorAll('#setlist .entry').length === 3 &&
+                  document.activeElement.id === 'search' && !document.activeElement.value &&
+                  Math.abs(document.activeElement.getBoundingClientRect().top - {search_top}) < 2
+            """)
+            await dismiss_emulated_keyboard(browser)
+            await browser.js("document.querySelector('#setlist li:last-child .remove').click()")
+            await browser.js("""
+                document.activeElement.blur();
+                const add = document.querySelector('.catalog-entry .add');
+                add.click();
+            """)
+            assert await browser.js("""
+                document.activeElement.id !== 'search' &&
+                  document.querySelectorAll('#setlist .entry').length === 3
+            """)
+            await browser.js("document.querySelector('#setlist li:last-child .remove').click()")
             await browser.call(
                 "Emulation.setDeviceMetricsOverride",
                 {
@@ -1292,7 +1380,11 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             await browser.wait(
                 "document.getElementById('status').textContent.includes('Сохранено')"
             )
-            await browser.js("document.getElementById('undo').click()")
+            await browser.js(
+                "document.getElementById('average-pause').click(); "
+                "document.getElementById('average-value').value='5'; "
+                "document.getElementById('average-form').requestSubmit()"
+            )
             assert await browser.js("document.getElementById('total').textContent") == "10:21"
             await browser.drag(
                 "#setlist li:last-child .handle", "#setlist li:first-child", touch=True
@@ -1337,9 +1429,6 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             await browser.js("document.getElementById('newer').click()")
             await browser.wait("document.getElementById('use-history').hidden")
             assert await browser.js("document.querySelectorAll('#setlist li').length") == 3
-            await browser.js("document.querySelector('#setlist li:first-child .remove').click()")
-            assert await browser.js("document.querySelectorAll('#setlist li').length") == 2
-            await browser.js("document.getElementById('undo').click()")
             await browser.wait(
                 "document.getElementById('save').hidden && "
                 "document.getElementById('save-status').textContent === 'Сохранено' && "
@@ -1558,7 +1647,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
 async def browser_manage_performance(browser, engine, group_id, origin):
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={group_id}"})
     assert not await browser.js("!!document.querySelector('.section-tabs')")
-    await browser.click_menu("Прошедшие")
+    await browser.click_menu("Прошедшие выступления")
     await browser.wait(
         "document.querySelector('#workspace-content h2')?.textContent === 'Прошедшие'"
     )
@@ -1702,13 +1791,20 @@ async def browser_manage_performance(browser, engine, group_id, origin):
     )
     await browser.click_menu("Тайминг выступления")
     await browser.wait("!!document.querySelector('.timing-form')")
-    await browser.click_named(".timing-form button", "Добавить строку")
+    await browser.wait("!!document.querySelector('.timing-placeholder .timing-time')")
     await browser.call(
         "Emulation.setDeviceMetricsOverride",
         {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": True},
     )
     await browser.assert_button_text_fits()
     assert await browser.js("document.documentElement.scrollWidth <= innerWidth")
+    assert await browser.js("""
+        (() => {
+            const hint = document.querySelector('.timing-swipe-hint');
+            return hint.getBoundingClientRect().right <=
+                hint.closest('th').getBoundingClientRect().right;
+        })()
+    """)
     await browser.js("""
         document.querySelector('.timing-form [name=start]').value = '17:00';
         document.querySelector('.timing-form [name=end]').value = '17:45';
@@ -2149,7 +2245,9 @@ async def browser_band_settings(browser, engine, group_id, origin):
     """)
     assert await browser.js("document.documentElement.lang === 'ru'")
     await browser.click_back("К выступлениям")
-    await browser.wait("document.querySelector('[aria-current=page]')?.textContent === 'Прошедшие'")
+    await browser.wait(
+        "document.querySelector('[aria-current=page]')?.textContent === 'Прошедшие выступления'"
+    )
 
 
 async def browser_help(browser, engine, actor, origin):

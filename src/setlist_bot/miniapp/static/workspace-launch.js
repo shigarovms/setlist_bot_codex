@@ -21,6 +21,7 @@ export function workspaceLaunch(start = "") {
     };
   }
   if (section === "event" && performance && !target) return { band, performance, view: "performance" };
+  if (section === "timing" && performance && !target) return { band, performance, view: "timing" };
   if (target && Object.hasOwn(setlistTargets, section)) return {
     band, performance, view: "performance", [setlistTargets[section]]: uuid(target),
   };

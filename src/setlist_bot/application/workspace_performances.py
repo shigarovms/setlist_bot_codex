@@ -234,7 +234,7 @@ class WorkspacePerformances:
         if command["copy_timing"] and source.timing.get("rows"):
             target.timing = {
                 "rows": source.timing["rows"],
-                "preliminary": True,
+                "ready": False,
                 "version": 1,
             }
             if source.city == target.city and "zone" in source.timing:

@@ -131,9 +131,7 @@ BOT_BUTTONS = {
     },
     "workspace-timing": {
         "title": "timing_title",
-        "preliminary": "timing_preliminary",
         "empty": "timing_empty",
-        "notify": "timing_notify",
     },
     "workspace-performances": {
         "create": "new_concert",
@@ -186,7 +184,6 @@ BOT_BUTTONS = {
     "app": {
         "publish": "draft_publish",
         "catalog": "help_title_catalog",
-        "addPause": "selection_pause",
         "addPauseBottom": "selection_pause",
         "songDelete": "song_archive",
         "restoreSong": "song_unarchive",

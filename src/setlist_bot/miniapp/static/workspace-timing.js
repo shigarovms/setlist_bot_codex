@@ -8,13 +8,16 @@ const words = withBotLabels("workspace-timing", {
     previous: "Назад", next: "Дальше", close: "Закрыть", loading: "Загрузка…",
     start: "Начало", end: "Конец", event: "Событие", swipeHint: "(чтобы удалить, смахните влево)",
     typical: ["Сбор", "Саундчек", "Открытие дверей", "Выступление", "Окончание"],
-    add: "Добавить строку", remove: "Удалить строку", save: "Сохранить",
+    heading: "Тайминг", ready: "Тайминг готов для просмотра", notify: "Оповестить",
+    addedToHistory: "(взять прошлое как шаблон)", remove: "Удалить строку", save: "Сохранить",
     zone: "Часовой пояс", automatic: "Автоматически", hour: "Часы", minute: "Минуты",
     setTime: "Готово", clearTime: "Убрать время окончания",
     saved: "Тайминг сохранён.", wait: "Выполняем запрос…", check: "Проверить результат",
-    notifyConfirm: "Отправить сохранённый тайминг всем подтвердившим участие?",
+    notifyTitle: "Разослать тайминг?", notifyGroup: "В чат коллектива",
+    notifyDirect: "В личку участникам выступления", send: "Отправить", skip: "Без рассылки",
+    hidden: "Тайминг скрыт от участников.",
     queued: count => `Уведомления в очереди: ${count}.`,
-    noRecipients: "Пока никто не подтвердил участие.",
+    noRecipients: "Нет доступных получателей.",
     replace: "Подставить строки выбранного тайминга в таблицу?",
   },
   en: {
@@ -23,18 +26,24 @@ const words = withBotLabels("workspace-timing", {
     previous: "Previous", next: "Next", close: "Close", loading: "Loading…",
     start: "Start", end: "End", event: "Event", swipeHint: "(swipe left to remove)",
     typical: ["Call time", "Soundcheck", "Doors open", "Performance", "End"],
-    add: "Add row", remove: "Remove row", save: "Save",
+    heading: "Schedule", ready: "Schedule ready to view", notify: "Notify",
+    addedToHistory: "(use a past performance as a template)", remove: "Remove row", save: "Save",
     zone: "Time zone", automatic: "Automatic", hour: "Hours", minute: "Minutes",
     setTime: "Done", clearTime: "Remove end time",
     saved: "Schedule saved.", wait: "Processing…", check: "Check result",
-    notifyConfirm: "Send the saved schedule to all confirmed performers?",
+    notifyTitle: "Send the schedule?", notifyGroup: "To the band chat",
+    notifyDirect: "Private messages to performers", send: "Send", skip: "Skip sending",
+    hidden: "The schedule is hidden from participants.",
     queued: count => `Notifications queued: ${count}.`,
-    noRecipients: "Nobody has confirmed yet.",
+    noRecipients: "No eligible recipients.",
     replace: "Fill the table with the selected schedule?",
   },
 });
 
 export function timingLabel(language) { return words[language].title; }
+export function timingHeading(data) {
+  return [words[data.language].heading, data.date_label, data.title].filter(Boolean).join(" ");
+}
 
 function element(tag, text = "", attrs = {}) {
   const node = document.createElement(tag);
@@ -90,10 +99,8 @@ export function historyButton({ language, read, select, timing = false }) {
     }
     void load(0);
   });
-  if (!timing) {
-    const hint = language === "en" ? "(use a past performance as a template)" : "(взять прошлое как шаблон)";
-    control.replaceChildren(element("strong", t.history), " ", element("em", hint));
-  }
+  control.replaceChildren(element("strong", t.history), " ", element("em", t.addedToHistory));
+  if (timing) control.classList.add("timing-history");
   return control;
 }
 function dateAt(date, offset, language) {
@@ -136,11 +143,11 @@ function summary(rows, date, language) {
   return table;
 }
 
-function timeWheel(title, value, optional, t, apply) {
+function timeWheel(title, value, initial, optional, t, apply) {
   const dialog = element("dialog", "", { class: "shared-tools timing-wheel-dialog", "aria-label": title });
   const wheels = element("div", "", { class: "timing-wheels" });
   const format = number => String(number).padStart(2, "0");
-  const [hours, minutes] = (value || "12:00").split(":").map(Number);
+  const [hours, minutes] = (value || initial).split(":").map(Number);
   const hour = wheel(t.hour, Array.from({ length: 24 }, (_, index) => index), hours);
   const steps = Array.from({ length: 12 }, (_, index) => index * 5);
   if (!steps.includes(minutes)) steps.push(minutes);
@@ -185,11 +192,9 @@ function timeWheel(title, value, optional, t, apply) {
 
 export function showTiming({ root, data, performance, request, readHistory, refresh }) {
   const t = words[data.language] || words.ru;
-  root.append(element("h2", t.title), element("p", data.event));
-  if (data.preliminary) root.append(element("strong", t.preliminary));
-  if (!data.rows.length) root.append(element("p", t.empty));
   if (!data.editor) {
-    root.append(element("p", data.zone_label), summary(data.rows, data.date, data.language));
+    if (data.ready) root.append(element("p", data.zone_label), summary(data.rows, data.date, data.language));
+    else root.append(element("p", t.empty));
     return;
   }
   const status = element("p", "", { role: "status" });
@@ -202,42 +207,94 @@ export function showTiming({ root, data, performance, request, readHistory, refr
   zone.append(element("option", `${t.automatic} · ${data.auto_zone}`, { value: "" }));
   for (const choice of data.zones) zone.append(element("option", choice.label, { value: choice.id }));
   zone.value = data.manual_zone;
-  const preliminary = element("input", "", { type: "checkbox" });
-  preliminary.checked = data.preliminary;
-  const flag = element("label"); flag.append(preliminary, t.preliminary);
-  fields.append(flag, element("label", t.zone, { for: zone.id }), zone);
-  const add = button(t.add, addNext);
-  const save = button(t.save, saveRows, true);
-  const notify = button(t.notify, () => {
-    if (confirm(t.notifyConfirm)) void start({ action: "notify" });
+  const ready = element("input", "", { type: "checkbox", role: "switch" });
+  ready.checked = data.ready;
+  ready.addEventListener("change", () => {
+    const publish = ready.checked;
+    ready.checked = data.ready;
+    if (publish) saveRows(true);
+    else void start({ action: "hide" });
   });
-  notify.disabled = !data.rows.length;
+  const flag = element("label", "", { class: "timing-readiness" });
+  flag.append(element("span", t.ready), ready);
+  const zoneField = element("div", "", { class: "timing-zone-field" });
+  zoneField.append(element("label", t.zone, { for: zone.id }), zone);
+  fields.append(flag, zoneField);
+  const save = button(t.save, () => saveRows(), true);
+  const notify = button(t.notify, chooseRecipients);
+  notify.hidden = !data.ready;
   const retry = button(t.check, () => void deliver());
   retry.hidden = true;
   const history = historyButton({
     language: data.language, timing: true, read: readHistory,
     select: source => {
-      if (eventRows().length && !confirm(t.replace)) return false;
+      if (eventRows().some(row => !row.classList.contains("timing-placeholder")) && !confirm(t.replace)) return false;
       body.replaceChildren();
       revealed = null;
       for (const item of source.rows) addRow(item);
+      lastTime = newestTime(source.rows);
+      ensureBlank();
       updateDates();
     },
   });
-  const controls = element("div", "", { class: "toolbar" });
-  controls.append(add, history);
   const events = element("datalist", "", { id: "timing-events" });
   for (const label of t.typical) events.append(element("option", "", { value: label }));
-  fields.append(table, events, controls, save, notify);
+  fields.append(table, events, history, save, notify);
   form.append(fields, status, retry);
   root.append(form);
-  let attempt, working = false, revealed = null;
+  let attempt, working = false, revealed = null, lastTime = newestTime(data.rows);
   for (const row of data.rows) addRow(row);
+  ensureBlank();
   updateDates();
 
-  function addNext() {
-    if (add.disabled) return;
-    addRow({}).focus();
+  function newestTime(rows) {
+    return rows.at(-1)?.end || rows.at(-1)?.start || "10:00";
+  }
+
+  function rowValues(row) {
+    return Object.fromEntries([...row.querySelectorAll("input")].map(field => [field.name, field.value]));
+  }
+
+  function blank(row) {
+    const { start, end, label } = rowValues(row);
+    return !start && !end && !label.trim();
+  }
+
+  function ensureBlank() {
+    const rows = eventRows();
+    const active = document.activeElement;
+    for (const row of rows) {
+      const empty = blank(row);
+      row.classList.toggle("timing-placeholder", empty);
+      row.querySelector('[name="label"]').required = !empty;
+      if (empty && row !== rows.at(-1) && !row.contains(active)) row.remove();
+    }
+    let last = eventRows().at(-1);
+    if (!last || !blank(last)) last = addRow({});
+    last.classList.add("timing-placeholder");
+    const disabled = eventRows().filter(row => !blank(row)).length >= 60;
+    for (const element of last.querySelectorAll("button, input")) element.disabled = disabled;
+  }
+
+  function chooseRecipients() {
+    const dialog = element("dialog", "", { class: "shared-tools timing-notify-dialog", "aria-label": t.notifyTitle });
+    const groupChat = element("input", "", { type: "checkbox" });
+    const direct = element("input", "", { type: "checkbox" });
+    groupChat.disabled = !data.can_notify_group;
+    const groupLabel = element("label"), directLabel = element("label");
+    groupLabel.append(groupChat, t.notifyGroup);
+    directLabel.append(direct, t.notifyDirect);
+    const send = button(t.send, () => {
+      dialog.close();
+      void start({ action: "notify", group_chat: groupChat.checked, direct: direct.checked });
+    }, true);
+    send.disabled = true;
+    dialog.addEventListener("change", () => { send.disabled = !groupChat.checked && !direct.checked; });
+    dialog.append(element("h2", t.notifyTitle), groupLabel, directLabel, send,
+      button(t.skip, () => dialog.close()));
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.showModal();
   }
 
   function updateDates() {
@@ -258,15 +315,17 @@ export function showTiming({ root, data, performance, request, readHistory, refr
   function addRow(initial) {
     const row = body.insertRow();
     row.className = "timing-event-row";
-    const title = element("input", "", { type: "text", name: "label", maxlength: "200", required: "", list: "timing-events", "aria-label": t.event });
+    const title = element("input", "", { type: "text", name: "label", maxlength: "200", list: "timing-events", "aria-label": t.event, placeholder: t.event });
     title.value = initial.label || "";
+    title.addEventListener("input", ensureBlank);
+    title.addEventListener("blur", () => requestAnimationFrame(ensureBlank));
     const start = timeControl("start", false), end = timeControl("end", true);
     row.insertCell().append(start.input, start.trigger);
     row.insertCell().append(end.input, end.trigger);
     const remove = button("×", () => {
       if (revealed === row) revealed = null;
       row.remove();
-      add.disabled = false;
+      ensureBlank();
       updateDates();
     });
     remove.className = "timing-remove";
@@ -274,7 +333,6 @@ export function showTiming({ root, data, performance, request, readHistory, refr
     const eventFields = element("div", "", { class: "timing-event-fields" });
     eventFields.append(title, remove);
     row.insertCell().append(eventFields);
-    add.disabled = eventRows().length >= 60;
     let swipe = null, suppressClick = false;
     row.addEventListener("pointerdown", event => {
       suppressClick = false;
@@ -308,16 +366,20 @@ export function showTiming({ root, data, performance, request, readHistory, refr
       event.preventDefault();
       event.stopPropagation();
     }, true);
-    return start.trigger;
+    return row;
 
     function timeControl(name, optional) {
       const input = element("input", "", { type: "hidden", name });
-      const trigger = button("", () => timeWheel(t[name], input.value, optional, t, show));
+      const trigger = button("", () => timeWheel(t[name], input.value, lastTime, optional, t, value => {
+        if (value) lastTime = value;
+        show(value);
+        ensureBlank();
+      }));
       trigger.className = "timing-time";
       trigger.setAttribute("aria-haspopup", "dialog");
       function show(value) {
         input.value = value;
-        trigger.textContent = value || (optional ? "" : "–:–");
+        trigger.textContent = value || "–:–";
         trigger.setAttribute("aria-label", [t[name], value].filter(Boolean).join(" · "));
         if (row.cells.length) updateDates();
       }
@@ -326,20 +388,18 @@ export function showTiming({ root, data, performance, request, readHistory, refr
     }
   }
   form.addEventListener("submit", event => event.preventDefault());
-  function saveRows() {
-    const missing = eventRows().find(row => !row.querySelector('[name="start"]').value);
+  function saveRows(publish = false) {
+    const entered = eventRows().filter(row => !blank(row));
+    if (publish && !entered.length) { status.textContent = t.empty; return; }
+    const missing = entered.find(row => !row.querySelector('[name="start"]').value);
     if (missing) { missing.querySelector(".timing-time").click(); return; }
     if (!form.reportValidity()) return;
-    const rows = eventRows().map(row => {
-      const values = Object.fromEntries(Array.from(row.querySelectorAll("input"), field =>
-        [field.name, field.type === "checkbox" ? field.checked : field.value]));
-      return values;
-    });
-    void start({ action: "save", rows, zone: zone.value, preliminary: preliminary.checked });
+    const rows = entered.map(rowValues);
+    void start({ action: "save", rows, zone: zone.value, ready: !!rows.length && (publish || data.ready) }, publish);
   }
-  async function start(payload) {
+  async function start(payload, publish = false) {
     if (attempt) return;
-    attempt = { api: request, payload: { ...payload, performance, version: data.version,
+    attempt = { api: request, publish, payload: { ...payload, performance, version: data.version,
       epoch: data.epoch, request_id: crypto.randomUUID() } };
     await deliver();
   }
@@ -351,11 +411,21 @@ export function showTiming({ root, data, performance, request, readHistory, refr
     try {
       const result = await pollRequest(attempt, "timing_action", () => form.isConnected);
       if (!result || result.status === "pending") return;
-      const action = attempt.payload.action;
+      const { payload: { action }, publish } = attempt;
       attempt = null;
       if (result.status === "failed") { status.textContent = result.message; return; }
-      if (action === "save") await refresh(t.saved);
-      else status.textContent = result.queued ? t.queued(result.queued) : t.noRecipients;
+      if (action === "notify") {
+        status.textContent = result.queued ? t.queued(result.queued) : t.noRecipients;
+      } else {
+        data.version = result.version;
+        ready.checked = data.ready = result.ready;
+        notify.hidden = !data.ready;
+        if (publish) {
+          status.textContent = "";
+          chooseRecipients();
+        } else if (action === "save") await refresh(t.saved);
+        else status.textContent = t.hidden;
+      }
     } catch (error) {
       if (!attempt?.receipt && error.data && !["busy", "unavailable"].includes(error.data.error)) attempt = null;
       status.textContent = error.message;

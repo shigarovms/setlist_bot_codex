@@ -37,7 +37,7 @@ async def test_readiness_includes_final_timing_and_optional_lineup(engine, world
     async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
         assert (await get(client, 2, "performance", **scope))["readiness"] is None
         initial = (await get(client, 1, "performance", **scope))["readiness"]
-        assert initial["timing"] == "preliminary" and not initial["ready"]
+        assert initial["timing"] == "draft" and not initial["ready"]
         roster = await get(client, 1, "performance_roster", **scope)
         session = await post(client, 1, "open_shared", scope)
         await step(

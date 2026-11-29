@@ -8,6 +8,7 @@ LABELS = {
     "request": ("К запросу участника в Mini App", "Open participant request in Mini App"),
     "approved": ("К утверждённому сет-листу в Mini App", "Open approved setlist in Mini App"),
     "catalog": ("К репертуару в Mini App", "Open repertoire in Mini App"),
+    "timing": ("К таймингу выступления в Mini App", "Open performance schedule in Mini App"),
     "songs": ("К предложениям по репертуару в Mini App", "Open repertoire suggestions in Mini App"),
 }
 

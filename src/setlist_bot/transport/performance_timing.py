@@ -9,6 +9,7 @@ from setlist_bot.application.workspace_timing import (
     WorkspaceTiming,
     responsible,
     timing_day,
+    timing_ready,
 )
 from setlist_bot.domain.concerts import concert_label, confirmation_date
 from setlist_bot.domain.entities import Concert, Group, Outbox
@@ -16,16 +17,21 @@ from setlist_bot.domain.rules import require
 from setlist_bot.transport.articles import ArticlePage
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.i18n import tr
+from setlist_bot.transport.miniapp_links import workspace_button
 
 
 def timing_response(
-    group: Group, event: Concert, message: Outbox, language: str, base_url: str
+    group: Group,
+    event: Concert,
+    message: Outbox,
+    language: str,
+    base_url: str,
+    *,
+    bot_username: str = "",
 ) -> Response:
     data = message.payload
     warning = data["kind"] == "warning"
     lines = [group.name, concert_label(event, language), tr(language, "timing_title")]
-    if data["preliminary"]:
-        lines.append(tr(language, "timing_preliminary"))
     rows = data["rows"]
     if not rows:
         lines.append(tr(language, "timing_empty"))
@@ -67,11 +73,13 @@ def timing_response(
     if not warning:
         response.articles = pages
         response.articles_keyboard = True
-    if warning and rows:
+    if warning and rows and timing_ready(event):
         response.buttons.append((tr(language, "timing_notify"), f"pt_send {message.id.hex}"))
-        if not data["preliminary"]:
-            response.buttons.append((tr(language, "timing_mark"), f"pt_pre {message.id.hex}"))
-    if base_url:
+    if data.get("group_chat"):
+        response.buttons.extend(
+            workspace_button(base_url, bot_username, language, "timing", group.id, event.id)
+        )
+    elif base_url:
         key = "timing_open"
         response.web_apps[key] = (
             base_url.rstrip("/") + f"/miniapp/?workspace=1&view=timing&band={group.id}"
@@ -83,6 +91,7 @@ def timing_response(
 
 async def handle(c: Controller, action: str, identifier: UUID) -> Response:
     require(c.private, "private_only")
+    require(action == "pt_send", "input_expired")
     message = await c.store.get(Outbox, identifier)
     require(
         message.support_kind == TIMING_KIND
@@ -105,11 +114,6 @@ async def handle(c: Controller, action: str, identifier: UUID) -> Response:
         "epoch": data["epoch"],
         "version": data["version"],
     }
-    if action == "pt_pre":
-        result = await service.apply(
-            group.id, {**command, "action": "save", "rows": data["rows"], "preliminary": True}
-        )
-        return Response(c.t("timing_marked"))
     message = await c.store.get(Outbox, identifier, lock=True)
     if "manual_count" in message.payload:
         return Response(c.t("timing_queued", count=message.payload["manual_count"]))

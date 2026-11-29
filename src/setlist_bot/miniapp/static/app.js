@@ -22,14 +22,13 @@ const words = withBotLabels("app", {
     plannedQueued: "Запрос в очереди. Нажмите, чтобы проверить результат.",
     plannedConflict: "Данные выступления изменились. Проверьте текущую длительность и повторите правку.",
     unknown: "Не задано",
+    setDuration: "Задать длительность",
     current: "Текущий черновик",
     currentShared: "Общий сет-лист", personalDraft: "Мой черновик",
     replacePersonal: "Заменить сохранённый личный черновик новым вариантом?",
     approvedProposal: "Общий сет-лист уже утверждён. Всё равно предложить свой вариант?",
     confirmProposal: "Да, предложить",
     search: "Поиск песни",
-    private:
-      "Черновик сохраняется автоматически. Отправка группе — только по кнопке.",
     publishing: "Отправляем предложение в группу…",
     queued: "Предложение в очереди. Нажмите ещё раз, чтобы проверить отправку.",
     failed:
@@ -37,18 +36,17 @@ const words = withBotLabels("app", {
     save: "Повторить сохранение",
     saveOk: "Сохранено", savePending: "Сохраняем…", saveFailed: "Не удалось сохранить",
     historyEmpty: "Пока нет доступных версий или прошлых выступлений.",
-    backDraft: "К черновику", undoLabel: "Отменить последнее действие",
+    backDraft: "К черновику",
     shorter: "запас", longer: "дольше на", onTarget: "ровно по плану",
     repertoireSong: "Песня в репертуаре",
     back: "Вернуться к боту",
     pause: "пауза",
     older: "История", editorOptions: "Опции", emptyHistoryHint: "(взять из прошлого выступления)",
-    undo: "↶ Отменить",
     empty:
       "Добавьте песни из репертуара ниже или возьмите прошлый сет-лист за основу.",
     use: "Взять за основу",
     replace:
-      "Заменить набранный список выбранным? Текущие изменения останутся доступны через отмену.",
+      "Заменить набранный список выбранным?",
     limit: "В списке может быть не больше 200 позиций.",
     loading: "Загрузка…",
     saved: "Сохранено в личный черновик. Группе не отправлено.",
@@ -79,7 +77,7 @@ const words = withBotLabels("app", {
     averagePrivateHint: "В секундах. Изменится только ваш черновик. Паузу для новых выступлений задаёт администратор.",
     apply: "Применить",
     reload: "Обновите редактор, чтобы получить актуальный каталог.",
-    editSong: "Редактировать песню", addSong: "＋ Добавить песню",
+    editSong: "Редактировать песню", addSong: "+ Добавить новую песню",
     songRestored: "Песня восстановлена в репертуаре.",
     songTitle: "Название *", songDuration: "Длительность ММ:СС *",
     songLights: "Цвета / свет", songComment: "Комментарий",
@@ -110,31 +108,29 @@ const words = withBotLabels("app", {
     plannedQueued: "Request queued. Press to check the result.",
     plannedConflict: "The performance changed. Review the current duration and retry.",
     unknown: "Not set",
+    setDuration: "Set duration",
     current: "Current draft",
     currentShared: "Shared setlist", personalDraft: "My draft",
     replacePersonal: "Replace your saved personal draft with this version?",
     approvedProposal: "The shared setlist is already approved. Submit your version anyway?",
     confirmProposal: "Yes, submit",
     search: "Find a song",
-    private:
-      "Draft saved automatically. Only the publish button sends it to the group.",
     publishing: "Sending your proposal…",
     queued: "Proposal queued. Press again to check delivery.",
     failed: "Delivery failed. Your draft is saved; you can retry.",
     save: "Retry save",
     saveOk: "Saved", savePending: "Saving…", saveFailed: "Could not save",
     historyEmpty: "No versions or past performances are available yet.",
-    backDraft: "Back to draft", undoLabel: "Undo last action",
+    backDraft: "Back to draft",
     shorter: "remaining", longer: "over by", onTarget: "on target",
     repertoireSong: "Song in repertoire",
     back: "Back to bot",
     pause: "pause",
     older: "History", editorOptions: "Options", emptyHistoryHint: "(use a past performance)",
-    undo: "↶ Undo",
     empty: "Add songs below or use a previous performance as a starting point.",
     use: "Use as starting point",
     replace:
-      "Replace this list? Your current changes will remain available through Undo.",
+      "Replace this list with the selected version?",
     limit: "Up to 200 entries are allowed.",
     loading: "Loading…",
     saved: "Saved as your private draft. Not published to the group.",
@@ -164,7 +160,7 @@ const words = withBotLabels("app", {
     averagePrivateHint: "In seconds. Only your draft changes. Administrators set the default for new performances.",
     apply: "Apply",
     reload: "Reopen the editor to refresh the catalog.",
-    editSong: "Edit song", addSong: "＋ Add song",
+    editSong: "Edit song", addSong: "+ Add new song",
     songRestored: "Song restored to the repertoire.",
     songTitle: "Title *", songDuration: "Duration MM:SS *",
     songLights: "Colors / lighting", songComment: "Comment",
@@ -185,7 +181,6 @@ let lang = "ru",
   state = null,
   current = [],
   defaultPause = 5,
-  undos = [],
   preview = null,
   catalogPage = 0,
   busy = false,
@@ -296,25 +291,21 @@ function withKeys(items) {
   // EN: Occurrence identity is independent of the catalog song ID.
   return items.map((item) => ({ ...clone(item), key: crypto.randomUUID() }));
 }
-function remember() {
-  undos.push({ entries: clone(current), gap: defaultPause });
-  if (undos.length > 50) undos.shift();
-  publishAttempt = null;
-}
 function change(next, gap = defaultPause, updateGroupDefault = false) {
-  if (busy) return;
+  if (busy) return false;
   if (next.length > 200) {
     status(t("limit"), true);
-    return;
+    return false;
   }
-  if (!mayReplacePersonalDraft()) return;
+  if (!mayReplacePersonalDraft()) return false;
   showingShared = false;
-  remember();
+  publishAttempt = null;
   current = next;
   defaultPause = gap;
   saver?.setDraft(current, defaultPause, updateGroupDefault);
   render();
   status(t("dirty"));
+  return true;
 }
 function mayReplacePersonalDraft() {
   if (showingShared && state.entries.length
@@ -449,8 +440,8 @@ function render() {
   $("planned").textContent = canEdit ? "" : plan;
   $("planned").hidden = canEdit;
   $("planned-edit").hidden = !canEdit;
-  $("planned-edit").textContent = plan;
-  $("planned-edit").setAttribute("aria-label", `${t("planned")}: ${plan}`);
+  $("planned-edit").textContent = target ? plan : t("setDuration");
+  $("planned-edit").setAttribute("aria-label", target ? `${t("planned")}: ${plan}` : t("setDuration"));
   $("planned-delta").textContent = !target ? "" : delta === 0
     ? `· ${t("onTarget")}`
     : `· ${t(delta > 0 ? "shorter" : "longer")} ${clock(Math.abs(delta))}`;
@@ -466,8 +457,6 @@ function render() {
   $("use-history").hidden = !preview;
   $("catalog").hidden = !!preview;
   $("jump-catalog").hidden = !!preview;
-  $("undo").disabled = !undos.length || !!preview || busy;
-  $("add-pause").disabled = !!preview || busy;
   $("add-pause-bottom").disabled = !!preview || busy;
   $("add-pause-bottom").hidden = !!preview;
   renderSaveStatus();
@@ -498,7 +487,7 @@ function songLabels() {
 let visibleCatalog;
 function renderCatalog() {
   if (!state || preview) return;
-  const query = $("search").value.toLocaleLowerCase().replaceAll("ё", "е");
+  const query = $("search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
   if (visibleCatalog?.source === state.catalog && visibleCatalog.query === query && visibleCatalog.page === catalogPage) return;
   const songs = !query ? state.catalog : state.catalog.filter((song) =>
     song.title.toLocaleLowerCase().replaceAll("ё", "е").includes(query),
@@ -527,7 +516,19 @@ function renderCatalog() {
       button(
         "+",
         lang === "ru" ? "Добавить песню" : "Add song",
-        () => change([...current, songEntry(song)]),
+        () => {
+          const top = row.getBoundingClientRect().top;
+          if (!change([...current, songEntry(song)])) return;
+          if (!query) {
+            document.scrollingElement?.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: "instant" });
+            return;
+          }
+          $("search").value = "";
+          catalogPage = 0;
+          renderCatalog();
+          $("search").focus({ preventScroll: true });
+          scheduleFieldAlignment();
+        },
         "add",
       ),
     );
@@ -697,17 +698,6 @@ $("use-history").addEventListener("click", () => {
   preview = null;
   change(withKeys(replacement), gap);
 });
-$("undo").addEventListener("click", () => {
-  if (undos.length) {
-    const previous = undos.pop();
-    current = previous.entries;
-    defaultPause = previous.gap;
-    publishAttempt = null;
-    saver?.setDraft(current, defaultPause);
-    render();
-    status(dirty() ? t("dirty") : current.length ? t("ready") : "");
-  }
-});
 for (const [trigger, heading] of [["jump-catalog", "catalog-heading"], ["jump-setlist", "setlist-heading"]]) {
   $(trigger).addEventListener("click", () => {
     $(heading).focus({ preventScroll: true });
@@ -720,7 +710,8 @@ $("search").addEventListener("input", () => {
 });
 let pointerInProgress = false,
   searchPointer = false,
-  searchClick = false;
+  searchClick = false,
+  searchInset = 0;
 function settleSearchLayout() {
   requestAnimationFrame(() => {
     // RU: Не меняем размеры страницы посреди тапа или перетаскивания.
@@ -729,8 +720,12 @@ function settleSearchLayout() {
       document.body.classList.remove("search-active");
   });
 }
+function searchResultAdd(target) {
+  return $("search").value.trim() && target instanceof Element && target.closest("#catalog-list .add");
+}
 function leaveSearch(event) {
-  if (event.target instanceof Element && event.target.closest("#search, label[for='search']"))
+  if (event.target instanceof Element && (event.target.closest("#search, label[for='search']")
+      || searchResultAdd(event.target)))
     return;
   if (document.activeElement === $("search")) $("search").blur();
   settleSearchLayout();
@@ -739,6 +734,7 @@ $("search").addEventListener("focus", () => {
   // RU: Новый вход в поиск начинает новый запрос; редактирование текущего не очищаем.
   // EN: Clear only on re-entry, never on input, autosave or cursor movement.
   $("search").value = "";
+  searchInset = 0;
   catalogPage = 0;
   renderCatalog();
   document.body.classList.add("search-active");
@@ -753,6 +749,7 @@ $("search").addEventListener("keydown", (event) => {
 document.addEventListener("pointerdown", (event) => {
   pointerInProgress = true;
   searchPointer = event.target instanceof Element && !!event.target.closest("#search");
+  if (document.activeElement === $("search") && searchResultAdd(event.target)) event.preventDefault();
   leaveSearch(event);
 }, true);
 for (const name of ["pointerup", "pointercancel"])
@@ -769,7 +766,7 @@ for (const name of ["pointerup", "pointercancel"])
   }, true);
 // RU/EN: Also handle keyboard activation and synthetic clicks without pointer events.
 document.addEventListener("click", event => {
-  if (searchClick) {
+  if (searchClick || searchResultAdd(event.target)) {
     searchClick = false;
     return;
   }
@@ -832,6 +829,7 @@ function alignFocusedField() {
   const field = document.activeElement;
   const editable = editableText(field);
   const mobile = mobileInput.matches || covered > 48;
+  document.body.classList.toggle("search-keyboard", field === $("search") && !zoomed && covered > 48);
   const dialog = editable ? field.closest("dialog[open]") : null;
   const container = editable && !zoomed && mobile ? dialog ?? document.body : null;
   if (fieldContainer !== container) {
@@ -843,6 +841,14 @@ function alignFocusedField() {
 
   const safeTop = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
   let target = visibleTop + safeTop + 12;
+  if (field === $("search") && getComputedStyle(field.closest(".workspace")).display !== "grid") {
+    const songs = document.querySelectorAll("#setlist .entry:not(.pause)");
+    const firstVisible = songs[Math.max(0, songs.length - 2)] ?? $("setlist-heading");
+    const gap = field.getBoundingClientRect().top - firstVisible.getBoundingClientRect().top;
+    const room = Math.max(0, visibleHeight - safeTop - field.offsetHeight - 68);
+    searchInset = Math.max(searchInset, gap);
+    target += Math.min(searchInset, room);
+  }
   if (dialog) {
     const heading = dialog.querySelector(".sheet-heading");
     const stickyHeight = heading && getComputedStyle(heading).position === "sticky"
@@ -958,7 +964,6 @@ async function refreshRepertoire() {
   // RU: Порядок/повторы/паузы неизменны. Отмена порядка не отменяет правку репертуара.
   // EN: Refresh all occurrences, including Undo, without replacing the user's draft.
   current = refresh(current);
-  undos = undos.map(item => ({ ...item, entries: refresh(item.entries) }));
   if (showingShared) {
     state = updated;
     persistence();
@@ -1066,7 +1071,6 @@ function openPause(index = null) {
   $("pause-dialog").showModal();
   $("pause-value").focus();
 }
-$("add-pause").addEventListener("click", () => openPause());
 $("add-pause-bottom").addEventListener("click", () => {
   if (performance.now() >= suppressPauseClickUntil) openPause();
 });
@@ -1403,7 +1407,6 @@ $("load-latest").addEventListener("click", () => {
   saver?.pause();
   persistence();
   publishAttempt = null;
-  undos = [];
   $("conflict-dialog").close();
   render();
   status(current.length ? t("ready") : "");
@@ -1449,11 +1452,9 @@ function labels() {
     "jump-setlist": "toSetlist",
     "add-song": "addSong",
     "search-label": "search",
-    "private-note": "private",
     save: "save",
     publish: "publish",
     "back-bot": "back",
-    "add-pause": "addPause",
     "add-pause-bottom": "addPauseBottom",
     older: "older",
     "editor-options": "editorOptions",
@@ -1466,7 +1467,6 @@ function labels() {
     "planned-hint": "plannedHint",
     "planned-close": "close",
     "planned-submit": "songSave",
-    undo: "undo",
     "use-history": "use",
     "load-shared": "loadShared",
     "load-latest": "loadLatest",
@@ -1491,7 +1491,6 @@ function labels() {
     arrow.setAttribute("aria-hidden", "true");
     $(id).prepend(arrow);
   }
-  $("undo").setAttribute("aria-label", t("undoLabel"));
   $("search").placeholder = t("search");
   document.documentElement.lang = lang;
 }

@@ -4,7 +4,7 @@ import { repertoireImport } from "./repertoire-import.js";
 import { repertoireMusic } from "./repertoire-music.js";
 import { mountSharedSetlist } from "./shared-setlist.js";
 import { inboxLabel, showInbox, showReadiness } from "./workspace-inbox.js";
-import { showTiming, timingLabel } from "./workspace-timing.js";
+import { showTiming, timingHeading, timingLabel } from "./workspace-timing.js";
 import { performanceAction, performanceLabel } from "./workspace-performances.js";
 import { bandSettingsTitle, showBandSettings } from "./workspace-band-settings.js";
 import { bandDeleteButton, bandTrashTitle, showBandTrash } from "./workspace-band-trash.js";
@@ -19,7 +19,7 @@ import { workspaceLaunch } from "./workspace-launch.js";
 
 const copy = withBotLabels("workspace", {
   ru: {
-    menu: "Меню", performanceActions: "Действия", scheduleOptions: "Настройки", addInBulk: "Добавить списком", close: "Закрыть",
+    menu: "Меню", pastPerformances: "Прошедшие выступления", performanceActions: "Действия", scheduleOptions: "Настройки", addInBulk: "Добавить списком", close: "Закрыть",
     participants: "Состав участников",
     noBands: "У вас пока нет коллективов.",
     noPerformances: "В этом разделе пока нет доступных выступлений.",
@@ -50,7 +50,7 @@ const copy = withBotLabels("workspace", {
   },
   en: {
     approvedSetlist: "Setlist approved",
-    menu: "Menu", performanceActions: "Actions", scheduleOptions: "Settings", addInBulk: "Add in bulk", close: "Close",
+    menu: "Menu", pastPerformances: "Past performances", performanceActions: "Actions", scheduleOptions: "Settings", addInBulk: "Add in bulk", close: "Close",
     participants: "Participants",
     published: "Your version was sent to the band chat. An admin will see it in Participant Requests.",
     noBands: "You have no bands yet.",
@@ -394,10 +394,16 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         });
         showPages(data.has_next, bandTrashUrl);
       }
-      else if (timing) showTiming({ root: content, data, performance,
-        request: catalogApi, readHistory: index => api("performance_history", { band, performance, page: index }),
-        refresh: async message => { await load(); status.textContent = message; },
-      });
+      else if (timing) {
+        bandContext.textContent = data.band;
+        bandContext.hidden = false;
+        title.textContent = timingHeading(data);
+        title.classList.add("performance-title");
+        showTiming({ root: content, data, performance,
+          request: catalogApi, readHistory: index => api("performance_history", { band, performance, page: index }),
+          refresh: async message => { await load(); status.textContent = message; },
+        });
+      }
       else if (roster) showPerformanceRoster(data);
       else if (performance) showPerformance(data);
       else if (bandSettings) {
@@ -635,7 +641,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       element("a", t("repertoire"), { href: repertoireUrl(band) }),
       element("a", teamLabel(language, "title"), { href: teamUrl() }),
       element("a", bandSettingsTitle(language), { href: `${bandUrl(band, past, page)}&view=band-settings` }),
-      element("a", t("past"), { href: bandUrl(band, "1"), ...(pastPage ? { "aria-current": "page" } : {}) }),
+      element("a", t("pastPerformances"), { href: bandUrl(band, "1"), ...(pastPage ? { "aria-current": "page" } : {}) }),
       ...(data.admin ? [element("a", performanceLabel(language, "trash"),
         { href: `${bandUrl(band, past)}&view=performance-trash` })] : []),
     ));

@@ -21,6 +21,8 @@ test("Telegram shortcuts select only supported Mini App screens and exact record
     { band, view: "repertoire", proposals: "1", proposal: uuid, focus: `catalog-${uuid}` });
   assert.deepEqual(workspaceLaunch(`ws_event_${band}_${performance}`),
     { band, performance, view: "performance" });
+  assert.deepEqual(workspaceLaunch(`ws_timing_${band}_${performance}`),
+    { band, performance, view: "timing" });
   for (const [section, key] of [["approved", "revision"], ["request", "decision"], ["variant", "variant"]]) {
     assert.deepEqual(workspaceLaunch(`ws_${section}_${band}_${performance}_${target}`),
       { band, performance, view: "performance", [key]: uuid });

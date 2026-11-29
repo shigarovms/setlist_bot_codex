@@ -4,14 +4,15 @@ import re
 from datetime import datetime, time, timedelta
 from typing import Any, cast
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+from zoneinfo import ZoneInfoNotFoundError, available_timezones
 
 from setlist_bot.application.ports import Store
 from setlist_bot.application.staffing import Staffing
 from setlist_bot.domain.cities import city_timezone
-from setlist_bot.domain.concerts import concert_label
-from setlist_bot.domain.entities import Concert, Group, Membership, Outbox, User
+from setlist_bot.domain.concerts import concert_label, confirmation_date
+from setlist_bot.domain.entities import ChatBinding, Concert, Group, Membership, Outbox, User
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.timing_zones import EXAMPLES, offset_label, timezone_for
 
 DEFAULT_ZONE = "Europe/Moscow"
 TIMING_KIND = "timing"
@@ -40,9 +41,18 @@ def zone(event: Concert) -> str:
     return cast(str, event.timing.get("zone")) or automatic_zone(event)
 
 
-def zone_label(identifier: str, language: str, city: str = "") -> str:
-    labels = ZONE_CITIES.get(identifier)
-    return labels[language == "en"] if labels else city or identifier
+def zone_label(event: Concert, identifier: str, language: str, city: str = "") -> str:
+    labels = EXAMPLES.get(identifier) or ZONE_CITIES.get(identifier)
+    name = city or (
+        labels[language == "en"] if labels else identifier.rsplit("/", 1)[-1].replace("_", " ")
+    )
+    return f"{offset_label(identifier, event.date)} · {name}"
+
+
+def timing_ready(event: Concert) -> bool:
+    return bool(event.timing.get("rows")) and bool(
+        event.timing.get("ready", not event.timing.get("preliminary", False))
+    )
 
 
 def version(event: Concert) -> int:
@@ -113,7 +123,7 @@ class WorkspaceTiming:
         )
         admin = bool(memberships and memberships[0].role == "admin")
         editor = admin or bool(memberships and group.timing_coordinator_id == self.user.id)
-        if not editor:
+        if not memberships:
             require(self.user.id in await participants(self.store, group, event), "forbidden")
         return group, event, admin, editor
 
@@ -122,33 +132,36 @@ class WorkspaceTiming:
         auto = automatic_zone(event)
         manual = event.timing.get("zone", "")
         effective = zone(event)
-        choices = dict.fromkeys([*ZONE_CITIES, auto, effective])
+        choices = [*EXAMPLES, *([manual] if manual and manual not in EXAMPLES else [])]
+        ready = timing_ready(event)
         return {
             "language": self.user.language,
             "band": group.name,
             "event": concert_label(event, self.user.language),
             "date": event.date.isoformat(),
-            "rows": event.timing.get("rows", []),
+            "date_label": confirmation_date(event.date, self.user.language),
+            "title": event.title,
+            "rows": event.timing.get("rows", []) if editor or ready else [],
             "version": version(event),
             "epoch": event.lifecycle_version,
             "zone": effective,
             "zone_label": zone_label(
-                effective, self.user.language, event.city if effective == auto else ""
+                event, effective, self.user.language, event.city if effective == auto else ""
             ),
             "manual_zone": manual,
-            "auto_zone": zone_label(auto, self.user.language, event.city),
+            "auto_zone": zone_label(event, auto, self.user.language, event.city),
             "zones": [
                 {
                     "id": identifier,
-                    "label": zone_label(
-                        identifier, self.user.language, event.city if identifier == auto else ""
-                    ),
+                    "label": zone_label(event, identifier, self.user.language),
                 }
                 for identifier in choices
             ]
             if editor
             else [],
-            "preliminary": event.timing.get("preliminary", not event.timing.get("rows")),
+            "ready": ready,
+            "can_notify_group": editor
+            and bool(await self.store.find(ChatBinding, group_id=group.id)),
             "admin": admin,
             "editor": editor,
         }
@@ -164,7 +177,7 @@ class WorkspaceTiming:
             "conflict",
         )
         action = body.get("action")
-        require(action in ("save", "notify"), "timing_input")
+        require(action in ("save", "notify", "hide"), "timing_input")
         command = {
             "action": action,
             "performance": str(event_id),
@@ -172,21 +185,34 @@ class WorkspaceTiming:
             "epoch": event.lifecycle_version,
         }
         if action == "notify":
+            group_chat = body.get("group_chat", False)
+            direct = body.get("direct", True)
+            require(
+                type(group_chat) is bool and type(direct) is bool and (group_chat or direct),
+                "timing_input",
+            )
+            command.update(group_chat=group_chat, direct=direct)
+            return command
+        if action == "hide":
             return command
         name = body.get("zone", event.timing.get("zone", ""))
         try:
-            require(isinstance(name, str) and (not name or name in ZONES), "timing_input")
+            require(
+                isinstance(name, str) and (not name or name in ZONES or name in EXAMPLES),
+                "timing_input",
+            )
             if name:
-                ZoneInfo(name)
+                timezone_for(name)
         except (ValueError, ZoneInfoNotFoundError) as exc:
             raise AppError("timing_input") from exc
-        preliminary = body.get("preliminary")
-        require(type(preliminary) is bool, "timing_input")
+        ready = body.get("ready", timing_ready(event))
+        require(type(ready) is bool, "timing_input")
         rows = timing_rows(body.get("rows"))
         saved = event.timing.get("rows", [])
         if timing_rows(saved) == rows:
             rows = saved
-        command.update(rows=rows, zone=name, preliminary=preliminary)
+        require(not ready or bool(rows), "timing_empty")
+        command.update(rows=rows, zone=name, ready=ready)
         return command
 
     async def apply(self, group_id: UUID, body: dict[str, Any]) -> dict[str, Any]:
@@ -194,63 +220,85 @@ class WorkspaceTiming:
         group = await self.store.get(Group, group_id)
         event = await self.store.get(Concert, UUID(command["performance"]))
         if command["action"] == "notify":
-            require(bool(event.timing.get("rows")), "timing_empty")
-            queued = await queue_timing(self.store, group, event)
+            require(timing_ready(event), "timing_empty")
+            queued = await queue_timing(
+                self.store, group, event, group_chat=command["group_chat"], direct=command["direct"]
+            )
             return {"queued": queued}
-        updates = {key: command[key] for key in ("rows", "zone", "preliminary")}
+        updates = (
+            {"ready": False}
+            if command["action"] == "hide"
+            else {key: command[key] for key in ("rows", "zone", "ready")}
+        )
         if any(event.timing.get(key) != value for key, value in updates.items()):
             event.timing = {**event.timing, **updates, "version": version(event) + 1}
-        return {"version": version(event)}
+        return {"version": version(event), "ready": timing_ready(event)}
 
 
-async def queue_timing(store: Store, group: Group, event: Concert, *, kind: str = "manual") -> int:
-    recipients: set[UUID]
+async def queue_timing(
+    store: Store,
+    group: Group,
+    event: Concert,
+    *,
+    kind: str = "manual",
+    group_chat: bool = False,
+    direct: bool = True,
+) -> int:
     if kind == "warning":
         owner = await responsible(store, group)
         recipients = {owner} if owner else set()
     else:
-        recipients = await participants(store, group, event)
+        recipients = await participants(store, group, event) if direct else set()
     people = await store.get_many(User, recipients)
     existing = (
         await store.find(Outbox, concert_id=event.id, support_kind=TIMING_KIND)
         if kind == "automatic"
         else []
     )
-    queued = 0
+    destinations: list[tuple[int, UUID | None]] = []
     for person in people:
         if any(
             row.chat_id == person.telegram_id
             and row.payload.get("kind") == "manual"
             and row.payload.get("rows") == event.timing.get("rows")
-            and row.payload.get("preliminary") == event.timing.get("preliminary", False)
             and row.payload.get("zone") == zone(event)
             and row.payload.get("date") == event.date.isoformat()
             and row.payload.get("epoch") == event.lifecycle_version
-            and (not row.sent or row.delivered_at is not None)
+            and (
+                row.delivered_at is not None
+                or not row.sent
+                and row.payload.get("version") == version(event)
+            )
             for row in existing
         ):
             continue
+        destinations.append((person.telegram_id, person.id))
+    if group_chat:
+        bindings = await store.find(ChatBinding, group_id=group.id)
+        destinations.extend(
+            (chat, None) for chat in sorted({row.chat_id for row in bindings if row.chat_id < 0})
+        )
+    for chat_id, person_id in destinations:
         store.add(
             Outbox(
-                chat_id=person.telegram_id,
+                chat_id=chat_id,
                 group_id=group.id,
                 concert_id=event.id,
                 support_kind=TIMING_KIND,
                 text="",
                 payload={
-                    "user": str(person.id),
+                    "user": str(person_id) if person_id else None,
+                    "group_chat": person_id is None,
                     "kind": kind,
                     "version": version(event),
                     "date": event.date.isoformat(),
                     "epoch": event.lifecycle_version,
                     "rows": event.timing.get("rows", []),
                     "zone": zone(event),
-                    "preliminary": event.timing.get("preliminary", False),
                 },
             )
         )
-        queued += 1
-    return queued
+    return len(destinations)
 
 
 async def schedule_timing(store: Store, group_id: UUID, event_id: UUID, instant: datetime) -> None:
@@ -261,13 +309,13 @@ async def schedule_timing(store: Store, group_id: UUID, event_id: UUID, instant:
     event = events[0]
     if group.deleted_at or event.deleted_at:
         return
-    local = instant.astimezone(ZoneInfo(zone(event)))
+    local = instant.astimezone(timezone_for(zone(event)))
     if event.date != local.date() + timedelta(days=1) or local.time() < time(18):
         return
     kind = "warning" if local.time() < time(19) else "automatic"
     stamp = [event.date.isoformat(), event.lifecycle_version]
     if event.timing.get(kind) == stamp:
         return
-    if kind == "warning" or event.timing.get("rows"):
+    if kind == "warning" or timing_ready(event):
         await queue_timing(store, group, event, kind=kind)
     event.timing = {**event.timing, kind: stamp}
