@@ -35,6 +35,7 @@
           <details class="action-menu">
             <summary id="editor-options">Опции</summary>
             <div class="action-menu-list">
+              <button id="paste-setlist" type="button" disabled>Вставить текстом</button>
               <button id="older" type="button" aria-haspopup="dialog">История</button>
               <button id="load-shared" type="button" hidden>Взять общий сет-лист за основу</button>
               <button id="average-pause" type="button" disabled>Средняя пауза</button>
@@ -71,7 +72,7 @@
           </div>
           <ol id="setlist"></ol>
           <p id="empty" hidden></p>
-          <button id="add-pause-bottom" type="button" disabled>+ пауза</button>
+          <button id="add-pause-bottom" type="button" disabled>Добавить паузу</button>
         </section>
         <section id="catalog">
           <div class="section-heading">
@@ -104,6 +105,7 @@
         </button>
       </footer>
     </main>
+    <main id="draft-paste" hidden></main>
     <dialog id="planned-dialog" aria-labelledby="planned-title">
       <form id="planned-form">
         <h2 id="planned-title">Плановая длительность</h2>

@@ -300,6 +300,57 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
 .song-details dt { font-weight: 700; }
 .song-details dd { margin: 0 0 10px; white-space: pre-wrap; }
 .workspace-help-commands { white-space: pre-wrap; }
+#draft-paste {
+  max-inline-size: 640px;
+  padding-block-end: calc(var(--section-gap) + var(--safe-bottom));
+  overflow-wrap: anywhere;
+}
+.draft-paste-stack, .draft-paste-card {
+  display: grid;
+  gap: var(--control-gap);
+  min-inline-size: 0;
+}
+.draft-paste-stack { margin-block: 0 var(--control-gap); }
+.draft-paste-card {
+  margin: 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+#draft-paste :is(p, h2, label) { margin: 0; }
+.draft-paste-card h2 { font-size: 16px; }
+.draft-paste-muted { color: var(--hint); font-size: 14px; }
+.draft-paste-warning { color: var(--danger); font-size: 14px; }
+.draft-paste-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
+button.draft-paste-link { color: var(--button); background: transparent; border-color: transparent; }
+label.draft-paste-option {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  min-block-size: 44px;
+  color: var(--text);
+  font-size: inherit;
+}
+input[type="radio"][name="draft-paste-mode"] {
+  inline-size: 20px;
+  block-size: 20px;
+  flex: 0 0 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--button);
+}
+.draft-paste-list { list-style: none; margin: 0; padding: 0; }
+.draft-paste-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--control-gap);
+  padding-block: 8px;
+  border-block-end: 1px solid var(--line);
+}
+.draft-paste-list li:last-child { border-block-end: 0; }
 .import-fields {
   display: grid;
   justify-items: start;

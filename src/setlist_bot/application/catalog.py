@@ -240,7 +240,32 @@ class Catalog:
     async def search(self, group_id: UUID, query: str, *, archived: bool = False) -> list[Song]:
         songs = await self.list_songs(group_id, archived=archived)
         aliases = await self.store.find(SongAlias, group_id=group_id)
-        return self._matches(songs, aliases, query)
+        return self._matches(songs, self._search_names(songs, aliases), search_key(query))
+
+    async def match_draft_titles(
+        self, group_id: UUID, titles: list[str]
+    ) -> list[tuple[Song | None, list[Song]]]:
+        songs = await self.list_songs(group_id)
+        aliases = await self.store.find(SongAlias, group_id=group_id)
+        names = self._search_names(songs, aliases)
+        active = {song.id: song for song in songs}
+        exact: dict[str, dict[UUID, Song]] = {}
+        for song in songs:
+            exact.setdefault(normalize(song.title), {})[song.id] = song
+        for alias in aliases:
+            if alias.song_id in active:
+                exact.setdefault(normalize(alias.title), {})[alias.song_id] = active[alias.song_id]
+
+        results: dict[str, tuple[Song | None, list[Song]]] = {}
+        for title in dict.fromkeys(map(normalize, titles)):
+            hits = list(exact.get(title, {}).values())
+            if len(hits) == 1:
+                results[title] = (hits[0], [])
+            else:
+                if not hits and (key := search_key(title)):
+                    hits = self._matches(songs, names, key)
+                results[title] = (None, hits[:3])
+        return [results[normalize(title)] for title in titles]
 
     async def resolve_list(self, group_id: UUID, titles: list[str]) -> list[Song]:
         require(
@@ -248,10 +273,11 @@ class Catalog:
         )
         songs = await self.list_songs(group_id)
         aliases = await self.store.find(SongAlias, group_id=group_id)
+        names = self._search_names(songs, aliases)
         result = []
         issues = []
         for number, title in enumerate(titles, 1):
-            matches = self._matches(songs, aliases, title)
+            matches = self._matches(songs, names, search_key(title))
             if len(matches) == 1:
                 result.append(matches[0])
             else:
@@ -261,16 +287,19 @@ class Catalog:
         return result
 
     @staticmethod
-    def _matches(songs: list[Song], aliases: list[SongAlias], query: str) -> list[Song]:
-        names = {song.id: [song.title] for song in songs}
+    def _search_names(songs: list[Song], aliases: list[SongAlias]) -> dict[UUID, list[str]]:
+        names = {song.id: [search_key(song.title)] for song in songs}
         for alias in aliases:
             if alias.song_id in names:
-                names[alias.song_id].append(alias.title)
-        key = search_key(query)
-        exact = [song for song in songs if any(search_key(n) == key for n in names[song.id])]
+                names[alias.song_id].append(search_key(alias.title))
+        return names
+
+    @staticmethod
+    def _matches(songs: list[Song], names: dict[UUID, list[str]], key: str) -> list[Song]:
+        exact = [song for song in songs if key in names[song.id]]
         if exact:
             return exact
-        scores = [(max(WRatio(key, search_key(n)) for n in names[song.id]), song) for song in songs]
+        scores = [(max(WRatio(key, name) for name in names[song.id]), song) for song in songs]
         return [
             song
             for score, song in sorted(scores, key=lambda pair: pair[0], reverse=True)

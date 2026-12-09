@@ -1132,6 +1132,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser_empty_states(browser, engine, world.admin, origin)
                 await browser_band_trash(browser, engine, world.other.id, origin)
                 await browser_team(browser, engine, world.group.id, origin)
+                await browser_draft_paste(browser, engine, world, origin)
                 return
             await browser.wait("document.querySelectorAll('.catalog-entry').length===2")
             assert await browser.js(
@@ -1151,7 +1152,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             assert not await browser.js("!!document.querySelector('#remove-zone, [data-remove]')")
             assert (
                 await browser.js("document.getElementById('add-pause-bottom').textContent")
-                == "⏸ Пауза"
+                == "Добавить паузу"
             )
             assert await browser.js(
                 "(()=>{const s=getComputedStyle(document.getElementById('add-pause-bottom'));"
@@ -1227,6 +1228,10 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             )
             await browser.wait(search_has_room)
             await browser.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+            # Wait for the new viewport and the editor's scheduled field alignment to settle.
+            await browser.js(
+                "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
             await browser.wait("""
                 (() => {
                     const field = document.getElementById('search');
@@ -2252,6 +2257,97 @@ async def browser_band_settings(browser, engine, group_id, origin):
     await browser.wait(
         "document.querySelector('[aria-current=page]')?.textContent === 'Прошедшие выступления'"
     )
+
+
+async def browser_draft_paste(browser, engine, world, origin):
+    from datetime import date
+
+    from setlist_bot.application.miniapp import MiniDrafts
+
+    await browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": "window.Telegram.WebApp.initData = " + json.dumps(signed())},
+    )
+    async with PostgresUnitOfWork(engine) as uow:
+        lists = Setlists(uow.store, world.admin)
+        event = await lists.create(world.group.id, date(2027, 2, 2), "Проверка вставки")
+        await lists.edit_songs(world.group.id, event.id, 0, ["Комета"])
+        await lists.edit_songs(
+            world.group.id, event.id, 0, ["Меланхолия"], private=True, replace=True
+        )
+        editor = await MiniDrafts(uow.store, world.admin).create(world.group.id, event.id)
+    await browser.call(
+        "Page.navigate",
+        {
+            "url": f"{origin}/miniapp/?workspace=1&band={world.group.id}&view=draft"
+            f"&performance={event.id}#session={editor.id}",
+        },
+    )
+    await browser.wait("document.querySelector('#setlist .song-name')?.textContent === 'Комета'")
+    await browser.call(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": 320,
+            "height": 700,
+            "deviceScaleFactor": 1,
+            "mobile": True,
+        },
+    )
+    await browser.click_menu("Вставить текстом")
+    await browser.js(r"""
+        {
+            const text = document.getElementById('draft-paste-text');
+            text.value = '1. Комета\n2. Меланхолии\n3. Полночь\n4. Ненайденная запись';
+            text.form.requestSubmit();
+        }
+    """)
+    await browser.wait("document.querySelectorAll('#draft-paste-issues section').length === 3")
+    assert await browser.js("document.getElementById('draft-paste-apply').disabled")
+    await browser.click_named("#draft-paste-issues button", "Меланхолия · 04:06")
+    await browser.js(
+        "document.querySelector('#draft-paste-issues section button.draft-paste-link').click()"
+    )
+    await browser.js("""
+        const search = document.querySelector('#draft-paste-issues input[type=search]');
+        search.value = 'Комета';
+        search.dispatchEvent(new Event('input'));
+    """)
+    await browser.click_named("#draft-paste-issues button", "Комета · 03:38")
+    await browser.click_named("#draft-paste-issues button", "Пропустить")
+    await browser.wait("!document.getElementById('draft-paste-apply').disabled")
+    await browser.assert_button_text_fits()
+    assert await browser.js("document.documentElement.scrollWidth <= innerWidth")
+    assert await browser.js("document.querySelector('input[name=draft-paste-mode]').checked")
+    await browser.click_named("#draft-paste button", "Перенести в черновик")
+    await browser.wait("document.getElementById('save-status').textContent === 'Сохранено'")
+    draft = await browser.js(
+        "[...document.querySelectorAll('#setlist .song-name')].map(e => e.textContent)"
+    )
+    assert draft == ["Меланхолия", "Комета", "Меланхолия", "Комета"]
+    await browser.click_menu("Вставить текстом")
+    await browser.js("""
+        {
+            const text = document.getElementById('draft-paste-text');
+            text.value = 'Комета, Комета';
+            text.form.requestSubmit();
+        }
+    """)
+    await browser.wait("""
+        (() => {
+            const apply = document.getElementById('draft-paste-apply');
+            return apply.getClientRects().length > 0 && !apply.disabled;
+        })()
+    """)
+    await browser.js("document.querySelectorAll('input[name=draft-paste-mode]')[1].click()")
+    await browser.click_named("#draft-paste button", "Перенести в черновик")
+    await browser.wait("document.getElementById('save-status').textContent === 'Сохранено'")
+    assert await browser.js("document.querySelectorAll('#setlist li').length") == 2
+    async with PostgresUnitOfWork(engine) as uow:
+        lists = Setlists(uow.store, world.admin)
+        private, _, _ = await lists.read(world.group.id, event.id, private=True)
+        shared, _, _ = await lists.read(world.group.id, event.id)
+        assert [row["title"] for row in private["blocks"][0]["items"]] == ["Комета", "Комета"]
+        assert [row["title"] for row in shared["blocks"][0]["items"]] == ["Комета"]
 
 
 async def browser_onboarding(browser, engine, actor, origin):

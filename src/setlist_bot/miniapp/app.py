@@ -142,6 +142,7 @@ async def asset(request: web.Request) -> web.Response:
         "bot-labels.js": "text/javascript",
         "workspace.js": "text/javascript",
         "workspace-launch.js": "text/javascript",
+        "draft-paste.js": "text/javascript",
         "workspace-onboarding.js": "text/javascript",
         "repertoire-import.js": "text/javascript",
         "repertoire-music.js": "text/javascript",
@@ -650,6 +651,10 @@ async def api(request: web.Request) -> web.Response:
                 shared_lists = WorkspaceSetlists(uow.store, user)
                 await shared_lists.groups.access(concert.group_id, admin=True)
                 result = await shared_lists.editor_state(concert.group_id, concert.id)
+            elif request.method == "POST" and operation == "draft_paste_preview":
+                result = await service.paste_preview(identifier, payload.get("text"))
+            elif request.method == "GET" and operation == "draft_paste_search":
+                result = await service.paste_search(identifier, payload["query"])
             elif request.method == "GET" and operation == "song":
                 result = await MiniCatalog(service).read(identifier, UUID(payload["song_id"]))
             elif request.method == "POST" and operation in CATALOG_OPERATIONS:

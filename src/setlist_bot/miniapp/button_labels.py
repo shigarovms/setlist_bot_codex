@@ -184,7 +184,6 @@ BOT_BUTTONS = {
     "app": {
         "publish": "draft_publish",
         "catalog": "help_title_catalog",
-        "addPauseBottom": "selection_pause",
         "songDelete": "song_archive",
         "restoreSong": "song_unarchive",
         "requestAccess": "request_admin_access",

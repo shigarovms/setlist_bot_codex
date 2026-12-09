@@ -2,6 +2,7 @@ import { withBotLabels } from "./bot-labels.js";
 import "./modal-scroll.js";
 import { clone, clock, total, numbered, wire, move, asText } from "./model.js";
 import { DraftPersistence } from "./persistence.js";
+import { draftPaste, draftPasteLabel } from "./draft-paste.js";
 import { bandUrl, pageBackText, performanceUrl, showWorkspace, workspaceParams, workspaceText } from "./workspace.js";
 const telegram = window.Telegram?.WebApp;
 const tg = telegram?.initData ? telegram : null,
@@ -40,7 +41,7 @@ const words = withBotLabels("app", {
     shorter: "запас", longer: "дольше на", onTarget: "ровно по плану",
     repertoireSong: "Песня в репертуаре",
     back: "Вернуться к боту",
-    pause: "пауза",
+    pause: "пауза", addPauseBottom: "Добавить паузу",
     older: "История", editorOptions: "Опции", emptyHistoryHint: "(взять из прошлого выступления)",
     empty:
       "Добавьте песни из репертуара ниже или возьмите прошлый сет-лист за основу.",
@@ -125,7 +126,7 @@ const words = withBotLabels("app", {
     shorter: "remaining", longer: "over by", onTarget: "on target",
     repertoireSong: "Song in repertoire",
     back: "Back to bot",
-    pause: "pause",
+    pause: "pause", addPauseBottom: "Add a pause",
     older: "History", editorOptions: "Options", emptyHistoryHint: "(use a past performance)",
     empty: "Add songs below or use a previous performance as a starting point.",
     use: "Use as starting point",
@@ -193,6 +194,7 @@ const t = (key) => words[lang][key] ?? key;
 let session = new URLSearchParams(location.hash.slice(1)).get("session");
 const workspaceBand = workspaceParams.get("band");
 let sharedBase = null, sharedAttempt = null, showingShared = false;
+let pasteView;
 const workspaceDraft = session && workspaceBand && workspaceParams.get("view") === "draft";
 const parentPerformance = workspaceParams.get("performance");
 function draftParentUrl() {
@@ -358,6 +360,7 @@ function render() {
   $("older").hidden = !preview && !current.length;
   $("empty-history").hidden = !!preview || !!current.length;
   $("empty-history").disabled = busy;
+  $("paste-setlist").disabled = busy || !!preview || !!saver?.blocked;
   $("average-pause").disabled = busy || !!preview;
   $("average-pause").textContent = t("average");
   $("average-pause").setAttribute("aria-label", `${t("average")}: ${preview?.default_pause_seconds ?? defaultPause}${t("seconds")}`);
@@ -1326,14 +1329,61 @@ function confirmProposal() {
     dialog.showModal();
   });
 }
-$("load-personal").addEventListener("click", () => {
-  if (!showingShared || busy) return;
+function selectPersonalDraft() {
   showingShared = false;
   current = withKeys(state.entries);
   defaultPause = state.default_pause_seconds;
   persistence();
+}
+$("load-personal").addEventListener("click", () => {
+  if (!showingShared || busy) return;
+  selectPersonalDraft();
   render();
 });
+$("paste-setlist").addEventListener("click", () => {
+  if (!state || !saver || busy || preview || saver.blocked) return;
+  if (!pasteView) {
+    pasteView = draftPaste({
+      root: $("draft-paste"), language: lang, request: api,
+      draftSize: () => (showingShared ? state.entries : current).length,
+      apply: pasteIntoDraft,
+      close: applied => {
+        $("editor").hidden = false;
+        if (!workspaceDraft) tg?.BackButton?.hide?.();
+        if (applied) {
+          $("setlist-heading").focus({ preventScroll: true });
+          $("setlist-heading").scrollIntoView({ block: "start" });
+        } else $("editor-options").focus();
+      },
+    });
+    if (!workspaceDraft) onTelegramBack(() => pasteView.back());
+  }
+  if (!workspaceDraft) tg?.BackButton?.show?.();
+  $("paste-setlist").closest("details").open = false;
+  $("editor").hidden = true;
+  pasteView.open($("event").textContent);
+});
+function pasteIntoDraft(songs, append) {
+  if (!saver || busy || preview || saver.blocked) return false;
+  const count = (showingShared ? state.entries : current).length;
+  if (!songs.length || songs.length + (append ? count : 0) > 200) return false;
+  if (showingShared) selectPersonalDraft();
+  const revisions = new Map(catalogIndex());
+  for (const song of songs) {
+    if (!revisions.has(song.id) || revisions.get(song.id).version < song.version) {
+      revisions.set(song.id, song);
+    }
+  }
+  state.catalog = [...revisions.values()];
+  const incoming = songs.map(song => songEntry(revisions.get(song.id)));
+  if (!append) return change(incoming);
+  const refreshed = new Map(incoming.map(song => [song.song_id, song]));
+  const retained = current.map(entry => {
+    const updated = refreshed.get(entry.song_id);
+    return updated ? { ...updated, key: entry.key, pause_before: entry.pause_before } : entry;
+  });
+  return change([...retained, ...incoming]);
+}
 $("load-shared").addEventListener("click", async () => {
   if (busy || sharedAttempt || preview || !confirm(t("loadSharedConfirm"))) return;
   busy = true;
@@ -1492,6 +1542,7 @@ function labels() {
     arrow.setAttribute("aria-hidden", "true");
     $(id).prepend(arrow);
   }
+  $("paste-setlist").textContent = draftPasteLabel(lang);
   $("search").placeholder = t("search");
   document.documentElement.lang = lang;
 }
@@ -1520,6 +1571,7 @@ async function boot() {
   $("editor").hidden = false;
   if (workspaceDraft) {
     onTelegramBack(() => {
+      if (pasteView?.back()) return;
       if (saver) $("back-bot").click();
       else location.assign(draftParentUrl());
     });

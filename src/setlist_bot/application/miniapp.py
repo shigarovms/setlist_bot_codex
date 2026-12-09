@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from setlist_bot.application.activity import record_activity
+from setlist_bot.application.catalog import Catalog
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
 from setlist_bot.application.recommendations import recommendation_key
@@ -26,6 +27,16 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.rules import flat_content, is_pause, normalize, parse_pause, require, totals
+from setlist_bot.domain.setlist_input import pasted_titles
+
+
+def editor_song(song: Song) -> dict[str, Any]:
+    return {
+        "id": str(song.id),
+        "title": song.title,
+        "version": song.version,
+        "duration_seconds": song.duration_seconds,
+    }
 
 
 def entries(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
@@ -209,15 +220,7 @@ class MiniDrafts:
             "planned_seconds": concert.performance_duration_seconds,
             "metadata_version": concert.metadata_version,
             "entries": entries(snapshot),
-            "catalog": [
-                {
-                    "id": str(song.id),
-                    "title": song.title,
-                    "version": song.version,
-                    "duration_seconds": song.duration_seconds,
-                }
-                for song in songs
-            ],
+            "catalog": [editor_song(song) for song in songs],
         }
         if not catalog:
             result.pop("catalog")
@@ -228,6 +231,28 @@ class MiniDrafts:
                 "default_pause_seconds": shared["default_pause_seconds"],
             }
         return result
+
+    async def paste_preview(self, identifier: UUID, text: object) -> dict[str, Any]:
+        titles = pasted_titles(text)
+        _, _, concert = await self.load(identifier)
+        matches = await Catalog(self.store, self.user).match_draft_titles(concert.group_id, titles)
+        return {
+            "rows": [
+                {
+                    "title": title,
+                    "key": normalize(title),
+                    "song": editor_song(song) if song else None,
+                    "candidates": [editor_song(candidate) for candidate in candidates],
+                }
+                for title, (song, candidates) in zip(titles, matches, strict=True)
+            ],
+        }
+
+    async def paste_search(self, identifier: UUID, query: str) -> dict[str, Any]:
+        require(0 < len(query.strip()) <= 200, "input")
+        _, _, concert = await self.load(identifier)
+        songs = await Catalog(self.store, self.user).search(concert.group_id, query)
+        return {"songs": [editor_song(song) for song in songs[:8]]}
 
     async def _history(self, identifier: UUID) -> tuple[UUID, list[dict[str, str]]]:
         row, data, target = await self.load(identifier)
