@@ -179,6 +179,14 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
 .workspace-back .page-back-arrow { flex: none; font-size: inherit; }
 .workspace-nav.workspace-options { grid-template-columns: minmax(0, 1fr); }
 .workspace-options > * { inline-size: 100%; }
+.onboarding-roles {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+#song-extra > .import-fields { padding-block-start: 4px; }
 .workspace-nav,
 .toolbar {
   display: grid;

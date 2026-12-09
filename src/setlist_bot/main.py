@@ -163,6 +163,10 @@ async def deliver_one_outbox(
             event = await uow.store.get(Outbox, pending.id, lock=True)
             if event.sent:
                 return False
+            if event.support_kind == "onboarding":
+                from setlist_bot.infrastructure.onboarding_delivery import deliver_onboarding
+
+                return await deliver_onboarding(bot, uow, event)
             if event.support_kind in ("team", "team_note"):
                 from setlist_bot.infrastructure.team_delivery import deliver_team
 
@@ -614,7 +618,10 @@ async def run(*, check: bool = False, sync_only: bool = False) -> None:
                         legacy_languages=settings.bot_command_legacy_languages,
                     )
                     report = await synchronize_commands(
-                        bot, targets, on_chat_migrated=partial(migrate_binding, engine)
+                        bot,
+                        targets,
+                        on_chat_migrated=partial(migrate_binding, engine),
+                        workspace=bool(settings.miniapp_public_base_url and me.username),
                     )
                     await synchronize_miniapp_button(bot, settings.miniapp_public_base_url)
                 except Exception as exc:

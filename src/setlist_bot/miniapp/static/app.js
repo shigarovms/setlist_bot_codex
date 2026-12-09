@@ -79,7 +79,7 @@ const words = withBotLabels("app", {
     reload: "Обновите редактор, чтобы получить актуальный каталог.",
     editSong: "Редактировать песню", addSong: "+ Добавить новую песню",
     songRestored: "Песня восстановлена в репертуаре.",
-    songTitle: "Название *", songDuration: "Длительность ММ:СС *",
+    songTitle: "Название *", songDuration: "Длительность ММ:СС *", songExtra: "Дополнительно",
     songLights: "Цвета / свет", songComment: "Комментарий",
     songAliases: "Альтернативные названия — по одному на строку",
     songScope: "Меняется запись репертуара, поэтому правка отразится во всех её вхождениях в рабочих сет-листах. Правки участника требуют одобрения администратора.",
@@ -162,7 +162,7 @@ const words = withBotLabels("app", {
     reload: "Reopen the editor to refresh the catalog.",
     editSong: "Edit song", addSong: "+ Add new song",
     songRestored: "Song restored to the repertoire.",
-    songTitle: "Title *", songDuration: "Duration MM:SS *",
+    songTitle: "Title *", songDuration: "Duration MM:SS *", songExtra: "More details",
     songLights: "Colors / lighting", songComment: "Comment",
     songAliases: "Alternative titles — one per line",
     songScope: "This updates the repertoire entry and all its occurrences in working setlists. Member edits require administrator approval.",
@@ -478,7 +478,7 @@ function render() {
 }
 function songLabels() {
   for (const [id, word] of Object.entries({
-    "song-title-label": "songTitle", "song-duration-label": "songDuration",
+    "song-title-label": "songTitle", "song-duration-label": "songDuration", "song-extra-label": "songExtra",
     "song-lights-label": "songLights", "song-comment-label": "songComment",
     "song-aliases-label": "songAliases", "song-scope": "songScope",
     "song-cancel": catalogAttempt ? "close" : "cancel", "song-reload": "songReload",
@@ -923,6 +923,7 @@ async function openSong(id = null, workspace = null, mode = "edit") {
     const source = id ? await songApi("song", { song_id: id }) : null;
     editingSong = mode === "copy" ? null : source;
     fillSong(mode === "copy" ? { ...source, title: "", aliases: [] } : source);
+    $("song-extra").open = Boolean(source);
     lockSongFields(mode === "restore");
     songLabels();
     $("song-error").textContent = "";

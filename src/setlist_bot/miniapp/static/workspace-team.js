@@ -254,5 +254,5 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     root.append(list);
   }
 
-  return { renderTeam, renderContact, renderInbox };
+  return { renderTeam, renderContact, renderInbox, openInvite: () => roleForm(true) };
 }

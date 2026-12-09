@@ -46,6 +46,7 @@ from setlist_bot.domain.entities import (
     Confirmation,
     Context,
     Group,
+    MemberBoard,
     Membership,
     Outbox,
     Revision,
@@ -153,6 +154,7 @@ class Controller:
     ) -> None:
         self.store, self.user, self.chat_id = store, user, chat_id
         self.chat_owner_id: int | None = None
+        self.chat_title = ""
         self.sender_username = ""
         self.bot_username = bot_username
         self.calendar_public_base_url = calendar_public_base_url
@@ -176,6 +178,10 @@ class Controller:
 
     def t(self, key: str, **values: Any) -> str:
         return tr(self.language, key, **values)
+
+    @property
+    def workspace_enabled(self) -> bool:
+        return bool(self.miniapp_public_base_url and self.bot_username)
 
     def _song_card(self, song: Song | dict[str, Any]) -> str:
         return song_card(song, self.language)
@@ -274,6 +280,17 @@ class Controller:
 
             if collective := await handle_collective_start(self, args):
                 return collective
+        if self.workspace_enabled and message.startswith("/") and not confirmed:
+            from setlist_bot.transport.onboarding import ROUTES, redirect
+
+            if command == "help":
+                return await redirect(self, "help", message="onboarding_help")
+            if command == "start" and not args:
+                if self.private:
+                    return await redirect(self, "home", message="onboarding_welcome")
+                return await self.execute("on_added")
+            if route := ROUTES.get(args if command == "start" else command):
+                return await redirect(self, route)
         if command in ("profile", "pf_go") or command == "start" and args == "profile":
             from setlist_bot.transport.profiles import begin
             from setlist_bot.transport.profiles import handle as profile_handle
@@ -509,6 +526,16 @@ class Controller:
                     session.user_id == self.user.id or self.chat_owner_id == self.user.telegram_id,
                     "chat_owner_only",
                 )
+                if data.get("onboarding"):
+                    from setlist_bot.transport.onboarding import setup
+
+                    require(data["stage"] == "review", "group_creation_expired")
+                    session.command = json.dumps({**data, "stage": "closed", "status": "cancelled"})
+                    response = await setup(self, personal=False, refresh=True)
+                    response.edit_message_ids = (
+                        [self.source_message_id] if self.source_message_id else []
+                    )
+                    return response
                 await self.store.delete(session)
                 return Response(self.t("group_creation_cancelled"))
             await self.groups.check_creation_chat(self.chat_id)
@@ -805,6 +832,22 @@ class Controller:
                     job.status = "cancelled"
             return Response(self.t("ok"), delete_message_ids=cleanup)
         if command == "new_band":
+            if self.workspace_enabled:
+                if self.private:
+                    return Response(
+                        self.t("onboarding_choose_chat"),
+                        [
+                            (
+                                self.t("connect_band"),
+                                f"https://t.me/{self.bot_username}?startgroup=connect_band",
+                            )
+                        ],
+                    )
+                if await self.store.find(ChatBinding, chat_id=self.chat_id):
+                    return await self.execute("on_added")
+                from setlist_bot.transport.onboarding import setup
+
+                return await setup(self, personal=True)
             require(not self.private, "new_band_private")
             await self.groups.check_creation_chat(self.chat_id)
             if not args:
@@ -1006,6 +1049,10 @@ class Controller:
             )
             group = await self.store.get(Group, join_target, lock=True)
             require(group.deleted_at is None, "in_trash")
+            if self.workspace_enabled:
+                from setlist_bot.transport.onboarding import join
+
+                return await join(self, group)
             context.group_id, context.concert_id = join_target, None
             return await self._request_input("join_roles", context)
         require(context.group_id is not None, "select_group")
@@ -1038,7 +1085,7 @@ class Controller:
             )
         if command == "register":
             require(not self.private, "group_only")
-            if not args:
+            if not args or self.workspace_enabled:
                 active_memberships = await self.store.find(
                     Membership, group_id=group_id, user_id=self.user.id, status="active"
                 )
@@ -1064,6 +1111,12 @@ class Controller:
                         buttons=buttons,
                         context_group=group_id,
                     )
+                if self.workspace_enabled:
+                    from setlist_bot.transport.onboarding import join
+
+                    group = await self.store.get(Group, group_id)
+                    require(group.deleted_at is None, "in_trash")
+                    return await join(self, group)
                 return await self._request_input("join_roles", context)
             membership = await self.groups.register(group_id, args)
             return Response(
@@ -1365,7 +1418,22 @@ class Controller:
                     "\n\n".join(self._song_card(s) for s in songs)
                     or self.t("catalog_no_matches" if args else "catalog_empty_state")
                 ),
-                [(self.t("song_open", name=s.title), f"show_song {s.id}") for s in songs],
+                [
+                    (
+                        self.t("song_open", name=s.title),
+                        workspace_button(
+                            self.miniapp_public_base_url,
+                            self.bot_username,
+                            self.language,
+                            "song",
+                            group_id,
+                            s.id,
+                        )[0][1]
+                        if self.workspace_enabled
+                        else f"show_song {s.id}",
+                    )
+                    for s in songs
+                ],
             )
             response.articles = catalog_articles(
                 group.name,
@@ -1374,7 +1442,12 @@ class Controller:
                 self.language,
             )
             memberships = await self.store.find(Membership, group_id=group_id, user_id=self.user.id)
-            if command == "catalog" and memberships and memberships[0].role == "admin":
+            if (
+                command == "catalog"
+                and not self.workspace_enabled
+                and memberships
+                and memberships[0].role == "admin"
+            ):
                 action = f"mi_open {group_id.hex}"
                 label = self.t("music_entry")
                 response.buttons.append((label, action))
@@ -1414,6 +1487,19 @@ class Controller:
         ):
             values = args.split()
             selected = await self.catalog.song(group_id, UUID(values[0]))
+            if self.workspace_enabled:
+                return Response(
+                    self._song_card(selected),
+                    workspace_button(
+                        self.miniapp_public_base_url,
+                        self.bot_username,
+                        self.language,
+                        "song",
+                        group_id,
+                        selected.id,
+                    ),
+                    navigation_slot="song",
+                )
             context.selected_song_id = selected.id
             if command == "edit_hint":
                 command = "song_edit_menu"
@@ -2636,6 +2722,16 @@ class Controller:
         from setlist_bot.application.member_boards import queue_member_board
 
         await queue_member_board(self.store, group.id, ensure=True)
+        if self.workspace_enabled:
+            from setlist_bot.transport.onboarding import band_card
+
+            if self.source_message_id is None:
+                return Response("", deferred=True)
+            (board,) = await self.store.find(MemberBoard, group_id=group.id)
+            board.message_ids = [self.source_message_id]
+            response = band_card(group, self.miniapp_public_base_url, self.bot_username)
+            response.edit_message_ids = board.message_ids
+            return response
         from setlist_bot.transport.music_search import methods
         from setlist_bot.transport.staffing import action
 

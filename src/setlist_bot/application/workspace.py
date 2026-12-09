@@ -66,6 +66,15 @@ class Workspace:
             group_id=group_id,
         )
         member = (await self.store.find(Membership, group_id=group_id, user_id=self.user.id))[0]
+        start = {}
+        if member.role == "admin" and not past and page == 0:
+            start = {
+                "add_songs": not await self.store.exists(Song, group_id=group_id, archived=False),
+                "invite": not any(
+                    row.status == "active" and row.role != "admin" or row.invitation
+                    for row in await self.store.find(Membership, group_id=group_id)
+                ),
+            }
         event_ids = {event.id for event, _ in rows[:PAGE_SIZE]}
         approved = {
             row.concert_id
@@ -91,6 +100,7 @@ class Workspace:
             "band": group.name,
             "can_edit_draft": can_edit,
             "admin": member.role == "admin",
+            "onboarding": start,
             "has_next": len(rows) > PAGE_SIZE,
             "timing_assignments": [
                 {"id": str(event.id), "label": concert_label(event, self.user.language)}

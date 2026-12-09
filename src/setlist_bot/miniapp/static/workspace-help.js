@@ -35,9 +35,12 @@ export function showHelp({ root, topics, language, request, status }) {
   for (const { title, text, commands } of topics) {
     const item = el("li");
     const topic = el("details", "", { name: "workspace-help-topic" });
-    const reference = el("details");
-    reference.append(el("summary", t.commands), el("p", commands, { class: "workspace-help-commands" }));
-    topic.append(el("summary", title), el("p", text), reference);
+    topic.append(el("summary", title), el("p", text));
+    if (commands) {
+      const reference = el("details");
+      reference.append(el("summary", t.commands), el("p", commands, { class: "workspace-help-commands" }));
+      topic.append(reference);
+    }
     item.append(topic);
     items.append(item);
   }

@@ -13,6 +13,8 @@ from setlist_bot.transport.i18n import tr
 async def handle_collective_start(c: Controller, parameter: str) -> Response | None:
     if parameter == "connect_band":
         require(not c.private, "new_band_private")
+        if c.workspace_enabled:
+            return await handle_collective(c, "on_added", "")
         if await c.store.find(ChatBinding, chat_id=c.chat_id):
             return await handle_collective(c, "on_added", "")
         return await c.execute("/new_band")
@@ -53,10 +55,18 @@ async def handle_collective(c: Controller, command: str, args: str) -> Response:
         rows = await c.store.find(ChatBinding, chat_id=c.chat_id)
         if rows:
             group = await c.store.get(Group, rows[0].group_id)
+            if c.workspace_enabled:
+                from setlist_bot.transport.onboarding import band_card
+
+                return band_card(group, c.miniapp_public_base_url, c.bot_username)
             return Response(
                 tr(group.language, "added_existing", name=group.name),
                 [(tr(group.language, "open_concerts"), "concerts")],
             )
+        if c.workspace_enabled:
+            from setlist_bot.transport.onboarding import setup
+
+            return await setup(c, personal=False)
         return Response(t("added_welcome"), [(t("connect_band"), "new_band")])
     if command == "group_manage":
         require(c.private, "private_only")

@@ -1128,6 +1128,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser_profile(browser, engine, origin)
                 await browser_band_settings(browser, engine, world.group.id, origin)
                 await browser_help(browser, engine, world.admin, origin)
+                await browser_onboarding(browser, engine, world.admin, origin)
                 await browser_empty_states(browser, engine, world.admin, origin)
                 await browser_band_trash(browser, engine, world.other.id, origin)
                 await browser_team(browser, engine, world.group.id, origin)
@@ -1476,7 +1477,10 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             await browser.js("document.getElementById('add-song').click()")
             await browser.wait("document.getElementById('song-dialog').open")
             if launch_mode == "session":
-                await browser.js("document.getElementById('song-comment').focus()")
+                await browser.js("""
+                    document.getElementById('song-extra-label').click();
+                    document.getElementById('song-comment').focus();
+                """)
                 await emulate_keyboard(browser, height=365, offset=68)
                 await browser.wait("""
                     (() => {
@@ -2250,17 +2254,49 @@ async def browser_band_settings(browser, engine, group_id, origin):
     )
 
 
+async def browser_onboarding(browser, engine, actor, origin):
+    from setlist_bot.application.onboarding import entry
+
+    async with PostgresUnitOfWork(engine) as uow:
+        ticket = await entry(uow.store, actor, -333, "Репетиции")
+        band = await Groups(uow.store, actor).create("Новый ансамбль", -334)
+    await browser.call(
+        "Page.navigate",
+        {
+            "url": f"{origin}/miniapp/?view=onboarding&entry={ticket.id}",
+        },
+    )
+    await browser.wait("document.querySelector('#onboard-name')?.value === 'Репетиции'")
+    await browser.assert_button_text_fits()
+    await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={band.id}"})
+    await browser.wait(
+        "document.querySelector('#workspace-content')?.innerText.includes('Пригласить участников')"
+    )
+    await browser.click_named("#workspace-content a", "Добавить песни")
+    await browser.wait(
+        "document.querySelector('#workspace-content')?.innerText.includes('Вставить таблицу')"
+    )
+    await browser.click_named("#workspace-content button", "Добавить песню")
+    assert await browser.js("""
+        document.querySelector('#song-dialog').open
+          && !document.querySelector('#song-extra').open
+          && document.querySelector('#song-title').getBoundingClientRect().height > 0
+          && document.documentElement.scrollWidth <= innerWidth
+    """)
+    await browser.assert_button_text_fits()
+
+
 async def browser_help(browser, engine, actor, origin):
     async with PostgresUnitOfWork(engine) as uow:
         await Support(uow.store, actor).configure(-900, "shigarovms")
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
     await browser.wait("!!document.querySelector('a[href$=\"?startgroup=connect_band\"]')")
     await browser.js("window.Telegram.WebApp.openTelegramLink = url => { window.chatLink = url; }")
-    await browser.click_menu("🎸 Подключить коллектив")
+    await browser.click_menu("Подключить коллектив")
     assert await browser.js("window.chatLink.endsWith('?startgroup=connect_band')")
-    await browser.click_menu("Как вступить в коллектив")
+    await browser.click_menu("Как вступить")
     assert await browser.js(
-        "document.querySelector('dialog[open] p')?.textContent.includes('/register')"
+        "document.querySelector('dialog[open] p')?.textContent.includes('Вступить в коллектив')"
     )
     await browser.js("document.querySelector('dialog[open]').close()")
     await browser.click_menu("Справка и поддержка")

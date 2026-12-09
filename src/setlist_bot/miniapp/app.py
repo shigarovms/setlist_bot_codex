@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
 
 from aiohttp import web
@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from setlist_bot.application.importing import Importer
 from setlist_bot.application.miniapp import MiniDrafts
 from setlist_bot.application.miniapp_catalog import CATALOG_OPERATIONS, MiniCatalog
+from setlist_bot.application.onboarding import Onboarding
+from setlist_bot.application.ports import Store
 from setlist_bot.application.repertoire_import import RepertoireImport
 from setlist_bot.application.workspace import PAGE_SIZE, Workspace
 from setlist_bot.application.workspace_band_settings import WorkspaceBandSettings
@@ -31,8 +33,9 @@ from setlist_bot.application.workspace_staffing import WorkspaceStaffing
 from setlist_bot.application.workspace_team import WorkspaceTeam, text_field
 from setlist_bot.application.workspace_timing import WorkspaceTiming
 from setlist_bot.domain.entities import Confirmation, User, now
-from setlist_bot.domain.miniapp_auth import verify_init_data
+from setlist_bot.domain.miniapp_auth import verify_identity
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.telegram_identity import normalized_username
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.infrastructure.runtime import check_schema
 from setlist_bot.miniapp.browser_login import (
@@ -139,6 +142,7 @@ async def asset(request: web.Request) -> web.Response:
         "bot-labels.js": "text/javascript",
         "workspace.js": "text/javascript",
         "workspace-launch.js": "text/javascript",
+        "workspace-onboarding.js": "text/javascript",
         "repertoire-import.js": "text/javascript",
         "repertoire-music.js": "text/javascript",
         "shared-setlist.js": "text/javascript",
@@ -178,8 +182,35 @@ async def login_config(request: web.Request) -> web.Response:
 
 
 async def login_begin(request: web.Request) -> web.Response:
-    invitation = request.query.get("invitation")
-    return BrowserLogin(request.app[SETTINGS]).begin(UUID(invitation) if invitation else None)
+    destination = {
+        key: str(UUID(request.query[key]))
+        for key in ("invitation", "entry", "join")
+        if key in request.query
+    }
+    require(len(destination) <= 1, "input")
+    return BrowserLogin(request.app[SETTINGS]).begin(destination)
+
+
+async def authenticated_user(
+    store: Store, actor: int, *, name: str = "", username: str = "", language: str = "ru"
+) -> User:
+    users = await store.find(User, telegram_id=actor)
+    if users:
+        return users[0]
+    await store.lock_chat(actor)
+    users = await store.find(User, telegram_id=actor)
+    if users:
+        return users[0]
+    user = User(
+        telegram_id=actor,
+        display_name=name[:200],
+        username=username,
+        username_seen_at=now() if username else None,
+        language=language,
+    )
+    store.add(user)
+    await store.flush()
+    return user
 
 
 async def login_callback(request: web.Request) -> web.Response:
@@ -189,18 +220,18 @@ async def login_callback(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable()
     async with gate:
         try:
-            actor, invitation = await login.verify_callback(request)
+            actor, destination = await login.verify_callback(request)
         except AppError:
             response = web.Response(status=303, headers={"Location": "/miniapp/?login=failed"})
         else:
             async with PostgresUnitOfWork(request.app[ENGINE]) as uow:
-                users = await uow.store.find(User, telegram_id=actor)
-                target = "/miniapp/" if users else "/miniapp/?login=start_bot"
-                if users and invitation is not None:
-                    target = f"/miniapp/?workspace=1&view=my-gigs&invitation={invitation}"
+                user = await authenticated_user(uow.store, actor, name=login.name)
+                target = "/miniapp/"
+                if destination:
+                    view = "my-gigs" if "invitation" in destination else "onboarding"
+                    target += "?" + urlencode({"workspace": "1", "view": view, **destination})
                 response = web.Response(status=303, headers={"Location": target})
-                if users:
-                    start_session(uow.store, users[0], response)
+                start_session(uow.store, user, response)
         clear_cookie(response, FLOW_COOKIE, CALLBACK_PATH)
         return response
 
@@ -236,7 +267,7 @@ async def api(request: web.Request) -> web.Response:
     miniapp_key = base64.urlsafe_b64decode(settings.auth_key.get_secret_value())
     actor = None
     if header.startswith("tma "):
-        actor = verify_init_data(
+        actor = verify_identity(
             header[4:],
             miniapp_key,
             allow_group=True,
@@ -256,12 +287,37 @@ async def api(request: web.Request) -> web.Response:
                 browser = await browser_session(uow.store, request)
                 user = await uow.store.get(User, browser.user_id)
             else:
-                users = await uow.store.find(User, telegram_id=actor)
-                if not users:
-                    raise AppError("miniapp_auth")
-                user = users[0]
+                user = await authenticated_user(
+                    uow.store,
+                    actor["id"],
+                    name=" ".join(
+                        actor[key]
+                        for key in ("first_name", "last_name")
+                        if isinstance(actor.get(key), str)
+                    ).strip(),
+                    username=(
+                        normalized_username(actor["username"])
+                        if isinstance(actor.get("username"), str)
+                        else ""
+                    ),
+                    language="en" if str(actor.get("language_code", "")).startswith("en") else "ru",
+                )
             request[LANGUAGE] = user.language
             service = MiniDrafts(uow.store, user)
+            if operation == "onboarding" and request.method == "GET":
+                return web.json_response(
+                    await Onboarding(uow.store, user).view(
+                        token=UUID(payload["entry"]) if payload.get("entry") else None,
+                        band=UUID(payload["band"]) if payload.get("band") else None,
+                    )
+                )
+            if operation == "onboarding_action" and request.method == "POST":
+                return web.json_response(await Onboarding(uow.store, user).request(payload))
+            if operation == "onboarding_status" and request.method == "GET":
+                result = await Onboarding(uow.store, user).status(UUID(payload["request"]))
+                if "error" in result:
+                    result["message"] = tr(user.language, result["error"])
+                return web.json_response(result)
             if operation == "help" and request.method == "GET":
                 return web.json_response(
                     {"language": user.language, "topics": workspace_help(user.language)}

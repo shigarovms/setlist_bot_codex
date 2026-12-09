@@ -76,11 +76,13 @@ GLOBAL_SCOPES: tuple[tuple[BotCommandScopeUnion, Menu], ...] = (
 )
 
 
-def menu_commands(menu: Menu, language: str) -> list[BotCommand]:
+def menu_commands(menu: Menu, language: str, *, workspace: bool = False) -> list[BotCommand]:
     descriptions = 1 if language == "en" else 0
+    names = MENUS[menu]
+    if workspace:
+        names = ("help", "support") if menu in ("private", "default") else ("help",)
     return [
-        BotCommand(command=name, description=DESCRIPTIONS[name][descriptions])
-        for name in MENUS[menu]
+        BotCommand(command=name, description=DESCRIPTIONS[name][descriptions]) for name in names
     ]
 
 
@@ -297,9 +299,10 @@ async def synchronize_commands(
     targets: CommandTargets,
     *,
     on_chat_migrated: Callable[[int, int], Awaitable[None]] | None = None,
+    workspace: bool = False,
 ) -> CommandSyncReport:
     desired = {
-        (scope_key(scope), language): menu_commands(menu, language)
+        (scope_key(scope), language): menu_commands(menu, language, workspace=workspace)
         for scope, menu in GLOBAL_SCOPES
         for language in ("", "ru", "en")
     }

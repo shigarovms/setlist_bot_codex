@@ -106,24 +106,21 @@ async def test_catalog_shortcut_preserves_tappable_song_titles_in_group_articles
         )
         response = await controller.execute("/catalog")
         shortcut = f"https://t.me/example_bot?startapp=ws_catalog_{group_id.hex}"
+        song_link = f"https://t.me/example_bot?startapp=ws_song_{group_id.hex}_{world.song.id.hex}"
         assert response.buttons[-1][1] == shortcut
     for failure in (None, TelegramBadRequest):
         fake = ArticleTelegram(failure)
         async with Bot("123456:TEST", session=fake) as bot:
             await send_response(bot, -100, response)
         if failure:
-            assert (
-                fake.sent[0]
-                .reply_markup.inline_keyboard[0][0]
-                .callback_data.startswith("show_song ")
-            )
+            assert fake.sent[0].reply_markup.inline_keyboard[0][0].url == song_link
             assert fake.sent[0].reply_markup.inline_keyboard[-1][0].url == shortcut
         else:
             sent = fake.rich_sent[0]
             (link,) = sent.reply_markup.inline_keyboard
             assert link[0].url == shortcut
             title = sent.rich_message.blocks[1].cells[1][0].text
-            assert title.button.callback_data.startswith("show_song ")
+            assert title.type == "url" and title.url == song_link and title.text == world.song.title
 
 
 @pytest.mark.parametrize("failure", [None, TelegramBadRequest, TelegramNotFound])

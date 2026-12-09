@@ -129,14 +129,19 @@
         <input id="song-title" maxlength="200" required />
         <label id="song-duration-label" for="song-duration">Длительность ММ:СС *</label>
         <input id="song-duration" maxlength="8" placeholder="03:20" pattern="[0-9]{1,5}:[0-5][0-9]" required />
-        <label for="song-bpm">BPM</label>
-        <input id="song-bpm" type="number" min="1" max="1000" step="1" />
-        <label id="song-lights-label" for="song-lights">Цвета / свет</label>
-        <textarea id="song-lights" maxlength="2000" rows="2"></textarea>
-        <label id="song-comment-label" for="song-comment">Комментарий</label>
-        <textarea id="song-comment" maxlength="2000" rows="2"></textarea>
-        <label id="song-aliases-label" for="song-aliases">Альтернативные названия — по одному на строку</label>
-        <textarea id="song-aliases" maxlength="20100" rows="2"></textarea>
+        <details id="song-extra">
+          <summary id="song-extra-label">Дополнительно</summary>
+          <div class="import-fields">
+            <label for="song-bpm">BPM</label>
+            <input id="song-bpm" type="number" min="1" max="1000" step="1" />
+            <label id="song-lights-label" for="song-lights">Цвета / свет</label>
+            <textarea id="song-lights" maxlength="2000" rows="2"></textarea>
+            <label id="song-comment-label" for="song-comment">Комментарий</label>
+            <textarea id="song-comment" maxlength="2000" rows="2"></textarea>
+            <label id="song-aliases-label" for="song-aliases">Альтернативные названия — по одному на строку</label>
+            <textarea id="song-aliases" maxlength="20100" rows="2"></textarea>
+          </div>
+        </details>
         <p id="song-error" role="alert"></p>
         <div class="toolbar">
           <button id="song-delete" type="button" hidden>Удалить песню</button>

@@ -13,7 +13,7 @@ from test_miniapp import KEY, settings, signed
 from test_repertoire_workspace_music import deliver_request
 
 from setlist_bot.application.support import Support
-from setlist_bot.domain.entities import DeploymentIdentity, Outbox, SupportMessage
+from setlist_bot.domain.entities import DeploymentIdentity, Outbox, SupportMessage, User
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.miniapp.app import create_app
@@ -94,8 +94,10 @@ async def test_web_login_uses_same_account_as_mini_app_and_logout_revokes(
         unknown = await client.get(
             endpoint, params=params | {"code": "unknown"}, headers=cookie, allow_redirects=False
         )
-        assert unknown.headers["Location"].endswith("login=start_bot")
-        assert SESSION_COOKIE not in unknown.cookies
+        assert unknown.headers["Location"] == "/miniapp/"
+        assert SESSION_COOKIE in unknown.cookies
+        async with PostgresUnitOfWork(engine) as uow:
+            assert len(await uow.store.find(User, telegram_id=987654321)) == 1
         success = await client.get(endpoint, params=params, headers=cookie, allow_redirects=False)
         assert success.headers["Location"] == "/miniapp/"
         _, verifier, nonce = calls[-1]

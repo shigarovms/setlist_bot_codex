@@ -3,6 +3,21 @@
 from uuid import UUID
 
 LABELS = {
+    "home": ("Открыть Mini App", "Open Mini App"),
+    "help": ("Открыть справку", "Open help"),
+    "profile": ("Мой профиль", "My profile"),
+    "gigs": ("Моё расписание", "My schedule"),
+    "calendar": ("Подписка на календарь", "Calendar subscription"),
+    "busy": ("Недоступные даты", "Unavailable dates"),
+    "setup": ("Подключить коллектив", "Connect band"),
+    "join": ("Вступить в коллектив", "Join the band"),
+    "joinchat": ("Вступить в коллектив", "Join the band"),
+    "band": ("Открыть коллектив", "Open band"),
+    "song": ("Открыть песню", "Open song"),
+    "addsongs": ("Добавить песни", "Add songs"),
+    "create": ("Создать выступление", "Create performance"),
+    "team": ("Постоянная команда", "Permanent team"),
+    "inbox": ("Входящие", "Inbox"),
     "event": ("К выступлению в Mini App", "Open performance in Mini App"),
     "variant": ("К варианту сет-листа в Mini App", "Open setlist proposal in Mini App"),
     "request": ("К запросу участника в Mini App", "Open participant request in Mini App"),

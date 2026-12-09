@@ -70,6 +70,7 @@ def grants():
         f"GRANT UPDATE(default_pause_seconds) ON groups TO {ROLE};\n"
         f"GRANT INSERT,UPDATE(content,version) ON personal_drafts TO {ROLE};\n"
         f"GRANT INSERT,UPDATE(command,expires_at) ON confirmations TO {ROLE};\n"
+        f"GRANT INSERT ON users TO {ROLE};\n"
         f"GRANT INSERT,SELECT,UPDATE(snapshot) ON submissions TO {ROLE};\n"
         f"GRANT INSERT ON outbox TO {ROLE};\n"
         "GRANT SELECT(id,chat_id,group_id,concert_id,sent,delivered_at,discarded_at) "

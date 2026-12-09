@@ -179,9 +179,10 @@ HELP_TEXTS = {
 WORKSPACE_HELP = {
     "ru": {
         "start": (
-            "Начните с «Моих коллективов». В «Моём профиле» можно изменить анкету, язык "
-            "приложения и оформление PDF. Кнопка «Подключить коллектив» "
-            "откроет выбор чата, а его владелец подтвердит подключение."
+            "Откройте «Мои коллективы». Если вас пригласили, откройте приглашение. "
+            "Чтобы подать заявку, нажмите «Вступить в коллектив» в сообщении бота "
+            "в чате коллектива. Чтобы подключить новый коллектив, выберите чат через "
+            "«Подключить коллектив». Его владелец подтверждает подключение."
         ),
         "events": (
             "Выберите коллектив и откройте предстоящие или прошедшие выступления. "
@@ -211,9 +212,9 @@ WORKSPACE_HELP = {
     },
     "en": {
         "start": (
-            "Start with My bands. In My profile you can edit your details, choose the app "
-            "language and set PDF appearance. Choose Connect your band to pick "
-            "a chat. Its owner confirms the connection."
+            "Open My bands. If you have an invitation, open it there. To apply, choose "
+            "Join the band in the bot’s message in the band chat. To connect a new band, "
+            "choose Connect a band and select a chat. Its owner confirms the connection."
         ),
         "events": (
             "Choose a band and view upcoming or past performances. Admins can create a "
@@ -242,11 +243,21 @@ WORKSPACE_HELP = {
 
 
 def workspace_help(language: str) -> list[dict[str, str]]:
+    commands = {
+        "ru": {
+            "start": "/help — справка, /support — поддержка в личном чате.",
+            "catalog": "/catalog — таблица песен в чате коллектива.",
+        },
+        "en": {
+            "start": "/help — help, /support — support in a private chat.",
+            "catalog": "/catalog — song table in the band chat.",
+        },
+    }[language]
     return [
         {
             "title": HELP_TEXTS[language]["help_title_" + topic],
             "text": WORKSPACE_HELP[language][topic],
-            "commands": HELP_TEXTS[language]["help_" + topic].partition("\n\n")[2],
+            "commands": commands.get(topic, ""),
         }
         for topic in HELP_TOPICS
     ]

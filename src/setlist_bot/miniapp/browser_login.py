@@ -1,4 +1,4 @@
-"""Telegram OIDC and revocable browser sessions for existing bot users."""
+"""Telegram OIDC and revocable browser sessions."""
 
 import base64
 import hashlib
@@ -34,6 +34,7 @@ class BrowserLogin:
         assert secret is not None
         self.secret = secret.get_secret_value()
         self.client_id = str(settings.expected_bot_id)
+        self.name = ""
         self.redirect = settings.public_base_url + CALLBACK_PATH
         key = hmac.digest(
             base64.urlsafe_b64decode(settings.auth_key.get_secret_value()),
@@ -42,10 +43,8 @@ class BrowserLogin:
         )
         self.flow = Fernet(base64.urlsafe_b64encode(key))
 
-    def begin(self, invitation_id: UUID | None = None) -> web.Response:
+    def begin(self, destination: dict[str, str] | None = None) -> web.Response:
         flow = {key: secrets.token_urlsafe(32) for key in ("state", "nonce", "verifier")}
-        if invitation_id is not None:
-            flow["invitation"] = str(invitation_id)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(flow["verifier"].encode()).digest())
         authorize = urlencode(
             {
@@ -62,7 +61,9 @@ class BrowserLogin:
         response = web.Response(status=303, headers={"Location": f"{ISSUER}/auth?{authorize}"})
         response.set_cookie(
             FLOW_COOKIE,
-            self.flow.encrypt(json.dumps(flow).encode()).decode(),
+            self.flow.encrypt(
+                json.dumps({**flow, "destination": destination or {}}).encode()
+            ).decode(),
             path=CALLBACK_PATH,
             max_age=FLOW_TTL,
             secure=True,
@@ -71,16 +72,18 @@ class BrowserLogin:
         )
         return response
 
-    async def verify_callback(self, request: web.Request) -> tuple[int, UUID | None]:
+    async def verify_callback(self, request: web.Request) -> tuple[int, dict[str, str]]:
         try:
             raw = request.cookies.get(FLOW_COOKIE, "")
             flow = json.loads(self.flow.decrypt(raw.encode(), ttl=FLOW_TTL))
             state, code = request.query.get("state", ""), request.query.get("code", "")
             require(hmac.compare_digest(state.encode(), flow["state"].encode()), "miniapp_auth")
             require(0 < len(code) <= 2048 and "error" not in request.query, "miniapp_auth")
-            invitation = UUID(flow["invitation"]) if flow.get("invitation") else None
+            destination = flow.get("destination", {})
+            if old_invitation := flow.get("invitation"):
+                destination = {"invitation": str(UUID(old_invitation))}
             actor = await self.exchange(code, flow["verifier"], flow["nonce"])
-            return actor, invitation
+            return actor, destination
         except (
             InvalidToken,
             jwt.PyJWTError,
@@ -135,6 +138,8 @@ class BrowserLogin:
         require(claims.get("azp", self.client_id) == self.client_id, "miniapp_auth")
         actor = claims["id"]
         require(type(actor) is int and 0 < actor < 2**63, "miniapp_auth")
+        name = claims.get("name")
+        self.name = name.strip()[:200] if isinstance(name, str) else ""
         return int(actor)
 
 

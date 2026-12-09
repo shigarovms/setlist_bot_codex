@@ -118,6 +118,15 @@ def catalog_articles(
             [
                 {
                     "text": {
+                        "type": "url",
+                        "text": value,
+                        "url": page_buttons[row - 1][1],
+                    }
+                    if row
+                    and column == 0
+                    and row <= len(page_buttons)
+                    and page_buttons[row - 1][1].startswith("https://t.me/")
+                    else {
                         "type": "button",
                         "button": {
                             "text": value,
