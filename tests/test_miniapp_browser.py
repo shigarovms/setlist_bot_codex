@@ -114,7 +114,19 @@ class Browser:
             if await self.js(expression):
                 return
             await asyncio.sleep(0.05)
-        page = await self.js("({url: location.href, text: document.body?.innerText.slice(0, 500)})")
+        page = await self.js("""
+            ({
+                url: location.href, text: document.body?.innerText.slice(0, 500),
+                focus: document.activeElement?.id,
+                viewport: [visualViewport.height, visualViewport.offsetTop, visualViewport.scale],
+                scroll: scrollY, layout: document.documentElement.clientHeight,
+                editor: [...document.querySelectorAll('#setlist .entry, #search')]
+                    .slice(0, 5).map(node => {
+                        const {top, bottom} = node.getBoundingClientRect();
+                        return [node.id || node.className, top, bottom];
+                    }),
+            })
+        """)
         raise AssertionError(f"Browser condition failed: {expression}. Page: {page}")
 
     async def click_named(self, selector, title):
