@@ -731,6 +731,7 @@ body.search-active #catalog::after {
   height: 100vh;
   height: 100dvh;
 }
+body.search-active { overflow-anchor: none; }
 @media (max-width: 799px) {
   body.search-active #add-pause-bottom { margin-block: 4px; padding-block: 5px; }
   body.search-keyboard #catalog .section-heading { display: none; }
