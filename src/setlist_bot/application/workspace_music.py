@@ -7,8 +7,8 @@ from setlist_bot.application.groups import Groups
 from setlist_bot.application.music_search import ACTIVE, MusicSearches, notify_search
 from setlist_bot.application.ports import Store
 from setlist_bot.domain.entities import MusicSearch, User, now
-from setlist_bot.domain.music_discovery import query_target
-from setlist_bot.domain.rules import duration, require
+from setlist_bot.domain.music_discovery import catalog_title, preferred_tracks, query_target
+from setlist_bot.domain.rules import duration, normalize, require
 
 
 class WorkspaceMusic:
@@ -51,6 +51,7 @@ class WorkspaceMusic:
         elif job.status == "choosing":
             excluded = set(data.get("excluded", []))
             durations = data.get("durations", {})
+            names = {normalize(catalog_title(row["title"])) for row in data["tracks"]}
             result.update(
                 tracks=[
                     {
@@ -63,19 +64,17 @@ class WorkspaceMusic:
                     for index, row in enumerate(data["tracks"])
                 ],
                 has_partial_results=bool(data.get("warnings")),
+                has_duplicate_versions=len(names) < len(data["tracks"]),
+                import_indices=[
+                    index for index, _ in preferred_tracks(self.searches.selected(job))
+                ],
             )
         elif job.status == "preview":
-            selected = [row for _, row in self.searches.selected(job)]
-            found = sum(row["bpm"] is not None for row in selected)
-            conflicts = sum(len(row.get("bpms", [])) > 1 for row in selected)
             result.update(
                 songs=data["preview_rows"],
                 duplicates=data["duplicate_count"],
-                bpm={
-                    "found": found,
-                    "conflicts": conflicts,
-                    "missing": len(selected) - found - conflicts,
-                },
+                skipped_versions=data.get("skipped_versions", 0),
+                bpm=data.get("bpm"),
             )
         elif job.status == "done":
             result["imported"] = data["imported_count"]

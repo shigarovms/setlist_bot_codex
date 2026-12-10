@@ -15,12 +15,16 @@ from setlist_bot.domain.entities import (
     MusicCache,
     MusicSearch,
     Outbox,
-    Song,
-    SongAlias,
     User,
     now,
 )
-from setlist_bot.domain.music_discovery import catalog_titles, default_exclusions, query_target
+from setlist_bot.domain.music_discovery import (
+    MUSIC_CACHE_PREFIX,
+    catalog_title,
+    default_exclusions,
+    preferred_tracks,
+    query_target,
+)
 from setlist_bot.domain.rules import clock, duration, require
 
 ACTIVE = frozenset({"searching", "artists", "choosing", "preview"})
@@ -96,7 +100,7 @@ class MusicSearches:
             search_started_at=now().isoformat(),
         )
         job.failures, job.next_attempt_at = 0, now() + timedelta(seconds=2)
-        caches = await self.store.find(MusicCache, key="public-v1:" + artists[index]["id"])
+        caches = await self.store.find(MusicCache, key=MUSIC_CACHE_PREFIX + artists[index]["id"])
         if caches and caches[0].expires_at > now():
             cached = caches[0].payload
             job.status = "choosing"
@@ -147,20 +151,15 @@ class MusicSearches:
 
     async def preview(self, job: MusicSearch) -> ImportPlan:
         require(job.status == "choosing", "input_expired")
-        rows = self.selected(job)
+        selected = self.selected(job)
+        rows = preferred_tracks(selected)
         require(bool(rows), "music_empty")
         require(all(row["seconds"] for _, row in rows), "music_missing_duration")
-        songs = await self.store.find(Song, group_id=job.group_id)
-        aliases = await self.store.find(SongAlias, group_id=job.group_id)
-        titles = catalog_titles(
-            [row for _, row in rows],
-            [song.title for song in songs] + [alias.title for alias in aliases],
-        )
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter="\t", lineterminator="\n")
         writer.writerow(["Название", "Длительность", "Цвета", "BPM", "Комментарий"])
-        for (_, row), title in zip(rows, titles, strict=True):
-            writer.writerow([title, clock(row["seconds"]), "", row["bpm"] or "", ""])
+        for _, row in rows:
+            writer.writerow([row["title"], clock(row["seconds"]), "", row["bpm"] or "", ""])
         importer = Importer(self.store, self.user, self.chat_id)
         pending = await importer.create(job.group_id, buffer.getvalue())
         # RU/EN: Internet import still skips existing songs; no unpreviewed BPM enrichment.
@@ -174,6 +173,14 @@ class MusicSearches:
             preview_token=secrets.token_hex(4),
             new_count=len(plan.new),
             duplicate_count=len(plan.duplicates),
+            skipped_versions=len(selected) - len(rows),
+            bpm={
+                "found": sum(row["bpm"] is not None for _, row in rows),
+                "conflicts": sum(len(row.get("bpms", [])) > 1 for _, row in rows),
+                "missing": sum(
+                    row["bpm"] is None and len(row.get("bpms", [])) <= 1 for _, row in rows
+                ),
+            },
             preview_rows=plan.new,
             page=0,
         )
@@ -181,6 +188,10 @@ class MusicSearches:
 
     async def commit(self, job: MusicSearch, token: str) -> int:
         require(job.status == "preview" and token == job.data.get("preview_token"), "already_done")
+        require(
+            all(catalog_title(row["title"]) == row["title"] for row in job.data["preview_rows"]),
+            "music_preview_refresh",
+        )
         importer = Importer(self.store, self.user, self.chat_id)
         result = await importer.commit(
             job.group_id,

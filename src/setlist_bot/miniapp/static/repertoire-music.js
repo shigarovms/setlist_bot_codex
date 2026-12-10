@@ -15,6 +15,8 @@ const words = withBotLabels("repertoire-music", {
     needDuration: title => `Укажите длительность песни «${title}» или снимите отметку.`,
     empty: "Нет выбранных песен.",
     preview: "Предпросмотр импорта", duplicates: n => `Уже в каталоге: ${n}.`,
+    skipped: n => `Повторные версии пропущены: ${n}`,
+    preferred: "Среди дублей выбрана самая длинная версия без скобок. Галочки можно изменить.",
     bpm: ({ found, missing, conflicts }) => `BPM найден: ${found}. Нет данных: ${missing}. Расхождения: ${conflicts}.`,
     noNew: "Все выбранные песни уже есть в каталоге.",
     pending: "Запрос обрабатывается…", check: "Проверить результат",
@@ -32,6 +34,8 @@ const words = withBotLabels("repertoire-music", {
     needDuration: title => `Set the duration for “${title}” or deselect it.`,
     empty: "No songs selected.",
     preview: "Preview import", duplicates: n => `Already in the repertoire: ${n}.`,
+    skipped: n => `Duplicate versions skipped: ${n}`,
+    preferred: "Among duplicates, the longest version without brackets is selected. You can change the selection.",
     bpm: ({ found, missing, conflicts }) => `BPM found: ${found}. Missing: ${missing}. Conflicts: ${conflicts}.`,
     noNew: "All selected songs are already in the repertoire.",
     pending: "Processing your request…", check: "Check result",
@@ -84,6 +88,7 @@ export function repertoireMusic({ root, language, band, search, read, request })
     const visible = selectedOnly ? included : job.tracks;
     const heading = el("h3", t.select);
     panel.append(heading, el("p", t.count(included.length, job.tracks.length)));
+    if (job.has_duplicate_versions) panel.append(el("p", t.preferred));
     if (job.has_partial_results) panel.append(el("p", t.partial));
     const controls = el("div", "", { class: "toolbar" });
     const filter = el("input", "", { type: "checkbox", id: "music-selected-only" });
@@ -98,7 +103,8 @@ export function repertoireMusic({ root, language, band, search, read, request })
     showPages(visible, trackRow);
     if (!included.length) panel.append(el("p", t.empty));
     const preview = button(t.previewAction, () => {
-      const missing = included.find(row => !row.seconds);
+      const importing = new Set(job.import_indices ?? included.map(row => row.index));
+      const missing = included.find(row => importing.has(row.index) && !row.seconds);
       if (!missing) { void action("preview"); return; }
       page = Math.floor(visible.indexOf(missing) / PAGE_SIZE);
       draw();
@@ -168,6 +174,7 @@ export function repertoireMusic({ root, language, band, search, read, request })
       case "choosing": selection(); break;
       case "preview":
         panel.append(el("h3", t.preview), el("p", t.duplicates(job.duplicates)));
+        if (job.skipped_versions) panel.append(el("p", t.skipped(job.skipped_versions)));
         if (job.bpm) panel.append(el("p", t.bpm(job.bpm)));
         showPages(job.songs, row => el("li", `${row.title} · ${clock(row.duration_seconds)}${row.bpm ? ` · ${row.bpm} BPM` : ""}`));
         const commit = fillButtonLabel(t.commit, { count: job.songs.length });

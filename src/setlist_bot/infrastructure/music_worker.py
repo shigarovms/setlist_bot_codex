@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.music_search import notify_search
 from setlist_bot.domain.entities import MusicCache, MusicSearch, User, now
-from setlist_bot.domain.music_discovery import default_exclusions, merged_tracks
+from setlist_bot.domain.music_discovery import MUSIC_CACHE_PREFIX, default_exclusions, merged_tracks
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.database import PostgresUnitOfWork, metadata
 from setlist_bot.infrastructure.music_sources import MusicSources, SourceError, skip_phase
@@ -119,7 +119,7 @@ async def search_one(engine: AsyncEngine, sources: Sources) -> bool:
                 state.pop(key, None)
             outcome = "choosing" if state["tracks"] else "failed"
             if state["tracks"]:
-                key = "public-v1:" + state["artist"]["id"]
+                key = MUSIC_CACHE_PREFIX + state["artist"]["id"]
                 caches = await uow.store.find(MusicCache, key=key)
                 payload = {"tracks": state["tracks"], "warnings": state.get("warnings", [])}
                 if caches:

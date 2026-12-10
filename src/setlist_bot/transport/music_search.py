@@ -7,7 +7,7 @@ from setlist_bot.application.collectives import Collectives
 from setlist_bot.application.music_search import MusicSearches, notify_search
 from setlist_bot.application.ports import Store
 from setlist_bot.domain.entities import ChatBinding, Group, MusicSearch
-from setlist_bot.domain.music_discovery import PAGE_SIZE
+from setlist_bot.domain.music_discovery import PAGE_SIZE, preferred_tracks
 from setlist_bot.domain.rules import clock, require
 from setlist_bot.transport.articles import ArticlePage
 from setlist_bot.transport.controller import Controller, Response
@@ -40,7 +40,6 @@ async def remember_music(store: Store, response: Response, identifiers: list[int
 
 async def music_view(controller: Controller, job: MusicSearch) -> Response:
     t = controller.t
-    service = MusicSearches(controller.store, controller.user, controller.user.telegram_id)
     response = Response(
         "",
         music_search_id=job.id,
@@ -103,15 +102,10 @@ async def music_view(controller: Controller, job: MusicSearch) -> Response:
                 count=job.data["new_count"],
                 duplicates=job.data["duplicate_count"],
             )
-            selected = [row for _, row in service.selected(job)]
-            conflicts = sum(len(row.get("bpms", [])) > 1 for row in selected)
-            found = sum(row["bpm"] is not None for row in selected)
-            response.text += "\n\n" + t(
-                "music_bpm_summary",
-                found=found,
-                missing=len(selected) - found - conflicts,
-                conflicts=conflicts,
-            )
+            if skipped := job.data.get("skipped_versions"):
+                response.text += "\n\n" + t("music_skipped_versions", count=skipped)
+            if bpm := job.data.get("bpm"):
+                response.text += "\n\n" + t("music_bpm_summary", **bpm)
         cells: list[list[dict[str, Any]]] = [
             [
                 {"text": t("music_import_title"), "is_header": True},
@@ -347,7 +341,7 @@ async def handle_music(controller: Controller, command: str, args: str) -> Respo
         return Response("", deferred=True)
     elif command == "mi_preview":
         require(job.status == "choosing", "input_expired")
-        selected = service.selected(job)
+        selected = preferred_tracks(service.selected(job))
         missing = next(((index, row) for index, row in selected if row["seconds"] is None), None)
         if missing:
             index, track = missing

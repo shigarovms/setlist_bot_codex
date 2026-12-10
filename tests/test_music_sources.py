@@ -35,7 +35,7 @@ def test_merge_deduplicates_reissues_keeps_versions_and_never_guesses_bpm():
         ]
     )
     assert len(rows) == 4
-    studio = next(row for row in rows if row["title"] == "Ёлка (03:00)")
+    studio = next(row for row in rows if row["title"] == "Ёлка" and row["seconds"] == 181)
     assert studio["bpm"] is None and studio["bpms"] == [100, 101]
     assert next(row for row in rows if row["title"] == "Ёлка (Live)")["bpm"] == 120
     assert next(row for row in rows if row["title"] == "Без длительности")["seconds"] is None
