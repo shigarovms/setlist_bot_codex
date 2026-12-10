@@ -6,7 +6,17 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from setlist_bot.application.staffing import Staffing
-from setlist_bot.domain.entities import Concert, GigInvitation, Group, Outbox, User, now
+from setlist_bot.domain.concerts import confirmation_date
+from setlist_bot.domain.entities import (
+    Concert,
+    GigInvitation,
+    GigSlot,
+    Group,
+    Outbox,
+    StaffRole,
+    User,
+    now,
+)
 from setlist_bot.domain.rules import AppError, require
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.transport.controller import Controller, Response
@@ -62,7 +72,15 @@ async def deliver_staffing(
             )
             if kind == "cancelled":
                 require(row.status == "cancelled", "input_expired")
-                body = Response(group.name, [(tr(person.language, "staff_my"), "my_gigs")])
+                slot = await uow.store.get(GigSlot, row.slot_id)
+                role = await uow.store.get(StaffRole, slot.role_id)
+                day = confirmation_date(row.date, person.language)
+                performance = " · ".join(filter(None, (day, concert.title, concert.city)))
+                role_label = tr(person.language, "staff_cancelled_role", role=role.name)
+                body = Response(
+                    f"{group.name}\n{performance}\n{role_label}",
+                    [(tr(person.language, "staff_my"), "my_gigs")],
+                )
             elif kind == "released":
                 require(
                     row.status == "replaced" and not group.deleted_at and not concert.deleted_at,

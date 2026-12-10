@@ -114,6 +114,7 @@ TEXTS = {
         "staff_busy_notice": "У участника появилась отметка занятости на дату выступления",
         "staff_date_changed_notice": "Дата изменилась. Подтвердите участие заново.",
         "staff_cancelled_notice": "Участие отменено",
+        "staff_cancelled_role": "Ваша роль — {role}",
         "staff_confirmed_notice": "Ваша подмена утверждена: участие подтверждено",
         "staff_released_notice": (
             "Ваша подмена согласована. Исходное обязательство снято. Новое "
@@ -244,6 +245,7 @@ TEXTS = {
         "staff_busy_notice": "A participant marked this performance date as busy",
         "staff_date_changed_notice": "Date changed. Please confirm again.",
         "staff_cancelled_notice": "Participation cancelled",
+        "staff_cancelled_role": "Your role is {role}",
         "staff_confirmed_notice": "Your substitution was approved: participation confirmed",
         "staff_released_notice": (
             "Your substitute was approved. The original commitment is released. "

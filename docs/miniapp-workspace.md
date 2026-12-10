@@ -659,3 +659,10 @@ JavaScript. Открытие переходов проверено в Chromium �
 
 Запуск на отдельной базе `_test` с Chromium в `PATH`:
 `pytest -q tests/test_draft_paste.py tests/test_miniapp_browser.py`.
+
+### Проверка уведомлений об отмене участия
+
+Удалите тестовый коллектив с подтверждёнными участиями в нескольких
+выступлениях. Сверьте название, дату, город и роль в каждом личном уведомлении
+и проверьте переход в «Моё расписание». Для автоматической проверки на базе
+`_test` запустите `pytest -q tests/test_staffing_notices.py tests/test_lineup_workflows.py`.
