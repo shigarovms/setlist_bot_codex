@@ -17,6 +17,7 @@ from uuid import UUID
 from setlist_bot.application.activity import record_activity
 from setlist_bot.application.catalog import Catalog
 from setlist_bot.application.groups import Groups
+from setlist_bot.application.message_refresh import queue_card_refreshes
 from setlist_bot.application.ports import Store
 from setlist_bot.application.support import Support
 from setlist_bot.domain.display import entry_labels
@@ -26,6 +27,7 @@ from setlist_bot.domain.entities import (
     Group,
     Item,
     Membership,
+    Outbox,
     PersonalDraft,
     Revision,
     Setlist,
@@ -341,9 +343,7 @@ class Setlists:
             # RU: Порядок песен и средняя сохраняются одной версией личного черновика.
             # EN: A single atomic draft write prevents a gap edit from racing the song list.
             require(
-                private
-                and type(default_pause_seconds) is int
-                and 0 <= default_pause_seconds <= 86400,
+                type(default_pause_seconds) is int and 0 <= default_pause_seconds <= 86400,
                 "pause_duration",
             )
             content["default_pause_seconds"] = default_pause_seconds
@@ -375,7 +375,7 @@ class Setlists:
             ]
         else:
             entries = ordered if ordered is not None else list(song_ids or [])
-            require((0 if private and replace else 1) <= len(entries) <= 200, "song_list_input")
+            require((0 if replace else 1) <= len(entries) <= 200, "song_list_input")
             items = []
             for entry in entries:
                 if isinstance(entry, int):
@@ -385,13 +385,13 @@ class Setlists:
                     require(not song.archived, "selection_catalog_changed")
                     items.append({"song_id": str(song.id), "pause_before": None})
         if pause_labels is not None:
-            require(private and len(pause_labels) == len(items), "input")
+            require(len(pause_labels) == len(items), "input")
             for index, (item, label) in enumerate(zip(items, pause_labels, strict=True)):
                 require(is_pause(item) or label is None, "input")
                 if is_pause(item):
                     items[index] = pause_item(item["duration_seconds"], label)
         if pauses_before is not None:
-            require(private and len(pauses_before) == len(items), "input")
+            require(len(pauses_before) == len(items), "input")
             for item, lead in zip(items, pauses_before, strict=True):
                 require(lead is None or type(lead) is int and 0 <= lead <= 86400, "pause_duration")
                 if not is_pause(item):
@@ -513,11 +513,15 @@ class Setlists:
         await self.groups.can_suggest(group_id)
         setlist = await self.load(group_id, concert_id)
         draft = await self._draft(setlist)
+        snapshot = await self._snapshot(group_id, draft.content)
         submission = Submission(
             group_id=group_id,
             concert_id=concert_id,
             author_id=self.user.id,
-            snapshot=await self._snapshot(group_id, draft.content),
+            snapshot={
+                **snapshot,
+                "shared_version": setlist.version,
+            },
         )
         self.store.add(submission)
         from setlist_bot.application.ux import milestone
@@ -525,18 +529,25 @@ class Setlists:
         milestone("variant_published", concert_id, {"group_id": str(group_id)})
         return submission
 
+    async def proposal_base_version(self, setlist: Setlist) -> int:
+        revisions = await self.store.find(
+            Revision, group_id=setlist.group_id, setlist_id=setlist.id
+        )
+        return max(
+            (row.number for row in revisions if row.action not in ("approved", "reopened")),
+            default=setlist.version,
+        )
+
     async def apply(
         self, group_id: UUID, concert_id: UUID, submission_id: UUID, expected: int
     ) -> None:
-        await self.groups.can_suggest(group_id)
+        group = await self.groups.access(group_id, admin=True)
         setlist = await self.load(group_id, concert_id)
         require(not setlist.approved, "approved")
         require(setlist.version == expected, "conflict")
-        submission = await self.store.get(Submission, submission_id)
-        require(
-            submission.group_id == group_id and submission.concert_id == concert_id, "not_found"
-        )
-        require(not submission.applied, "already_done")
+        submission = await self.pending_proposal(group_id, concert_id, submission_id)
+        base = submission.snapshot.get("shared_version")
+        require(base is None or base >= await self.proposal_base_version(setlist), "conflict")
         for block in submission.snapshot["blocks"]:
             for item in block["items"]:
                 if is_pause(item):
@@ -551,3 +562,51 @@ class Setlists:
             setlist, "proposal_applied", submission.snapshot, proposer_id=submission.author_id
         )
         submission.applied = True
+        await self.proposal_notice(group, submission)
+        await queue_card_refreshes(self.store, group_id, concert_id)
+
+    async def pending_proposal(
+        self, group_id: UUID, concert_id: UUID, submission_id: UUID
+    ) -> Submission:
+        submission = await self.store.get(Submission, submission_id)
+        require(
+            submission.group_id == group_id and submission.concert_id == concert_id, "not_found"
+        )
+        require(not submission.pending_delivery, "not_found")
+        require(not (submission.applied or submission.declined), "already_done")
+        return submission
+
+    async def decline(self, group_id: UUID, concert_id: UUID, submission_id: UUID) -> None:
+        group = await self.groups.access(group_id, admin=True)
+        await self.load(group_id, concert_id)
+        submission = await self.pending_proposal(group_id, concert_id, submission_id)
+        submission.declined = True
+        await self.proposal_notice(group, submission)
+
+    async def proposal_notice(self, group: Group, proposal: Submission) -> None:
+        if proposal.author_id == self.user.id:
+            return
+        from setlist_bot.domain.concerts import concert_label
+
+        author = await self.store.get(User, proposal.author_id)
+        concert = await self.store.get(Concert, proposal.concert_id)
+        if author.language == "en":
+            result = (
+                "Your setlist proposal was applied."
+                if proposal.applied
+                else "Your setlist proposal was declined."
+            )
+        else:
+            result = (
+                "Ваш вариант сет-листа применён."
+                if proposal.applied
+                else "Ваш вариант сет-листа отклонён."
+            )
+        self.store.add(
+            Outbox(
+                chat_id=author.telegram_id,
+                group_id=group.id,
+                concert_id=concert.id,
+                text=f"{group.name} · {concert_label(concert, author.language)}\n\n{result}",
+            )
+        )

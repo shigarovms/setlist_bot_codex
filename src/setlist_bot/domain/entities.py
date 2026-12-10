@@ -32,6 +32,7 @@ class Group(Entity):
     admins_only_suggestions: bool = False
     owner_id: UUID | None = None
     reminders_enabled: bool = True
+    timing_coordinator_id: UUID | None = None
     name: str
     language: str = "ru"
     default_pause_seconds: int = 5
@@ -120,7 +121,10 @@ class Concert(Entity):
     performance_type: str = ""
     city: str = ""
     extra_info: str = ""
+    timing: dict[str, Any] = field(default_factory=dict)
+    template_source_id: UUID | None = None
     lineup_name: str = ""
+    lineup_optional: bool = False
     lineup_version: int = 0
     metadata_version: int = 0
     deleted_at: datetime | None = None
@@ -187,6 +191,9 @@ class Submission(Entity):
     author_id: UUID
     snapshot: dict[str, Any]
     applied: bool = False
+    declined: bool = False
+    published_at: datetime | None = field(default_factory=now)
+    pending_delivery: bool = False
 
 
 @dataclass(kw_only=True)
@@ -450,6 +457,9 @@ class GigInvitation(Entity):
 
 @dataclass(kw_only=True)
 class StaffReplacement(Entity):
+    candidate_ref: str = ""
+    candidate_link_by: UUID | None = None
+    candidate_link_token: UUID | None = None
     group_id: UUID
     concert_id: UUID
     source_id: UUID

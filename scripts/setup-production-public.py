@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 ROOT = Path("/opt/setlist_bot_codex")
 SANDBOX = Path("/opt/setlist_bot_sandbox")
 CONTAINER = "setlist_bot_codex-db-1"
-SCHEMA = "e52b8f139a60"
+SCHEMA = "f674ef62bc3f"
 EDGE = "setlist-public-edge"
 
 
@@ -103,6 +103,8 @@ def role_config(kind, origin, token, values, private_write):
         entries["MINIAPP_AUTH_KEY"] = base64.urlsafe_b64encode(
             hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
         ).decode()
+        if saved.get("MINIAPP_BROWSER_LOGIN_SECRET"):
+            entries["MINIAPP_BROWSER_LOGIN_SECRET"] = saved["MINIAPP_BROWSER_LOGIN_SECRET"]
     if path.exists():
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         private_write(ROOT / (path.name + ".before-" + stamp), path.read_text())

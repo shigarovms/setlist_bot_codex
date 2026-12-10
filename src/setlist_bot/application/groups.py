@@ -13,6 +13,8 @@ from setlist_bot.domain.entities import (
     Context,
     Group,
     Membership,
+    StaffContact,
+    StaffRole,
     User,
     now,
 )
@@ -135,6 +137,40 @@ class Groups:
         group.default_pause_seconds = pause_seconds(value)
         return group
 
+    async def set_language(self, group_id: UUID, language: str) -> Group:
+        group = await self.access(group_id, admin=True)
+        require(language in ("ru", "en"), "input")
+        if group.language != language:
+            group.language = language
+            record_activity(self.store, self.user, "group_language", group_id, language=language)
+        return group
+
+    async def setlist_settings(
+        self, group_id: UUID, *, style: str | None = None, admins_only: bool | None = None
+    ) -> Group:
+        group = await self.access(group_id, admin=True)
+        if style is not None:
+            require(style in ("mono", "article"), "input")
+            group.setlist_style = style
+        if admins_only is not None:
+            group.admins_only_suggestions = admins_only
+        record_activity(
+            self.store,
+            self.user,
+            "group_setlist_settings",
+            group_id,
+            style=group.setlist_style,
+            restricted=group.admins_only_suggestions,
+        )
+        return group
+
+    async def permanent_roles(self, group_id: UUID, user_id: UUID) -> list[str]:
+        contacts = await self.store.find(
+            StaffContact, group_id=group_id, user_id=user_id, permanent=True
+        )
+        roles = await self.store.get_many(StaffRole, {contact.role_id for contact in contacts})
+        return sorted({role.name for role in roles if role.group_id == group_id}, key=str.casefold)
+
     async def register(self, group_id: UUID, musical_role: str) -> Membership:
         require(0 < len(musical_role.strip()) <= 200, "musical_role")
         group = await self.store.get(Group, group_id, lock=True)
@@ -168,7 +204,7 @@ class Groups:
                 group_id,
                 self.user.profile.get("name")
                 or self.user.display_name
-                or str(self.user.telegram_id),
+                or (f"@{self.user.username}" if self.user.username else "—"),
             )
         )
         if member.invitation and set(member.invitation["roles"]) == set(roles):
@@ -245,7 +281,7 @@ class Groups:
             user.profile.get("name")
             or (rows[0].musical_role if rows else "")
             or user.display_name
-            or str(user.telegram_id)
+            or (f"@{user.username}" if user.username else "—")
         )
 
     async def administrator(self, group_id: UUID, member_id: UUID, grant: bool) -> None:

@@ -4,6 +4,7 @@ import json
 
 import pytest
 from aiogram import Bot
+from conftest import invite_fixture_member
 from test_staffing import invite, reply, setup_slots
 from test_staffing_transport import button, messenger
 from test_telegram import FakeTelegram
@@ -11,7 +12,9 @@ from test_telegram import FakeTelegram
 from setlist_bot.application.catalog import Catalog
 from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.staffing import Staffing
+from setlist_bot.application.trash import Trash
 from setlist_bot.domain.entities import (
+    Concert,
     Confirmation,
     GigInvitation,
     Group,
@@ -19,6 +22,7 @@ from setlist_bot.domain.entities import (
     Outbox,
     PersonalDraft,
     User,
+    now,
 )
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
@@ -26,6 +30,34 @@ from setlist_bot.main import deliver_one_outbox
 from setlist_bot.transport.controller import Controller
 from setlist_bot.transport.staffing import invitation_view
 from setlist_bot.transport.telegram import send_response
+
+
+async def test_group_deletion_names_each_cancelled_performance_in_private(engine, world):
+    async with PostgresUnitOfWork(engine) as uow:
+        for event, city in ((world.concert, "Москва"), (world.concert2, "")):
+            concert = await uow.store.get(Concert, event.id)
+            concert.city = city
+            booking = await invite_fixture_member(uow.store, concert, world.member)
+            booking.notified_at = now()
+        trash = Trash(uow.store, world.admin)
+        fingerprint = await trash.group_fingerprint(world.group.id)
+        await trash.delete_group(world.group.id, fingerprint)
+
+    telegram = FakeTelegram()
+    async with Bot("123456:TEST", session=telegram) as bot:
+        for _ in range(2):
+            assert await deliver_one_outbox(bot, engine)
+        assert not await deliver_one_outbox(bot, engine)
+    assert {message.text for message in telegram.sent} == {
+        "Участие отменено\n\nКоллектив А\n31 декабря 2026 · Новый год · Москва\n"
+        "Ваша роль — Fixture performer",
+        "Участие отменено\n\nКоллектив А\n01 января 2027 · Второй концерт\n"
+        "Ваша роль — Fixture performer",
+    }
+    for message in telegram.sent:
+        assert message.chat_id == world.member.telegram_id
+        [[schedule]] = message.reply_markup.inline_keyboard
+        assert (schedule.text, schedule.callback_data) == ("Моё расписание", "my_gigs")
 
 
 async def test_admin_self_assignment_is_confirmed_and_idempotent_without_invitation(engine, world):

@@ -1,5 +1,7 @@
 """Private profile and permanent-team UI, RU/EN."""
 
+from setlist_bot.domain.staff_roles import GENERAL_SOUND
+
 TEXTS = {
     "ru": {
         "permanent_primary": "основной",
@@ -22,7 +24,7 @@ TEXTS = {
         "profile_clear_about": "Очистить информацию о себе",
         "profile_role_sound": "Какую позицию указать? Выберите специализацию или оставьте общее название.",
         "profile_role_unknown": "Не нашёл точного совпадения для «{name}». Выберите похожую позицию или добавьте своё название.",
-        "profile_sound_general": "Звукорежиссёр",
+        "profile_sound_general": GENERAL_SOUND["ru"],
         "profile_keep_sound": "✅ Оставить «Звукорежиссёр»",
         "profile_add_role": "Добавить «{name}»",
         "profile_role_rename": "✏️ Ввести другое название",
@@ -55,7 +57,7 @@ TEXTS = {
         "profile_cancelled": "Заполнение отменено. Сохранённый профиль не изменился.",
         "permanent_title": "Постоянная команда",
         "permanent_add": "+ Добавить участников",
-        "staff_permanent_prompt": "Введите роли и известные боту @ники или Telegram ID, по одному назначению на строку. Например:\nБасист @musician\nFOH: @engineer\nТурик - @manager\n\nУчастник получит приглашение в постоянную команду с указанными ролями. После принятия коллектив появится в /groups. Новые роли требуют согласия; действующие роли сохраняются до отдельного удаления. Человек должен предварительно открыть бота и отправить /start. /cancel — отмена.",
+        "staff_permanent_prompt": "Введите роли и известные боту @username, по одному назначению на строку. Например:\nБасист @musician\nFOH: @engineer\nТурик - @manager\n\nУчастник получит приглашение в постоянную команду с указанными ролями. После принятия коллектив появится в /groups. Новые роли требуют согласия; действующие роли сохраняются до отдельного удаления. Человек должен предварительно открыть бота и отправить /start. /cancel — отмена.",
         "staff_permanent_priority_prompt": "Введите приоритет от 0 до 9999. Меньшее число — раньше в очереди основных исполнителей этой роли. /cancel — отмена.",
         "permanent_edit": "Предложить новую роль / участника",
         "permanent_priority": "Приоритет: {value}",
@@ -84,7 +86,7 @@ TEXTS = {
         "profile_clear_about": "Clear about me",
         "profile_role_sound": "Which position should we list? Pick a specialization or keep the general title.",
         "profile_role_unknown": "No exact match for “{name}”. Choose a similar position or add your own title.",
-        "profile_sound_general": "Sound engineer",
+        "profile_sound_general": GENERAL_SOUND["en"],
         "profile_keep_sound": "✅ Keep “Sound engineer”",
         "profile_add_role": "Add “{name}”",
         "profile_role_rename": "✏️ Enter another title",
@@ -117,7 +119,7 @@ TEXTS = {
         "profile_cancelled": "Cancelled. Your saved profile is unchanged.",
         "permanent_title": "Permanent team",
         "permanent_add": "+ Add performers",
-        "staff_permanent_prompt": "Enter a role and a known Telegram @username or ID, one assignment per line:\nBass player @musician\nFOH: @engineer\nTour manager - @manager\n\nThe person receives a permanent team invitation with these roles. Acceptance adds the band to /groups. New roles require consent; existing roles remain until separately removed. Each person must first open the bot and send /start. /cancel cancels input.",
+        "staff_permanent_prompt": "Enter a role and a known Telegram @username, one assignment per line:\nBass player @musician\nFOH: @engineer\nTour manager - @manager\n\nThe person receives a permanent team invitation with these roles. Acceptance adds the band to /groups. New roles require consent; existing roles remain until separately removed. Each person must first open the bot and send /start. /cancel cancels input.",
         "staff_permanent_priority_prompt": "Enter priority from 0 to 9999. Lower numbers come first among permanent performers for this role. /cancel cancels input.",
         "permanent_edit": "Propose a new role / performer",
         "permanent_priority": "Priority: {value}",

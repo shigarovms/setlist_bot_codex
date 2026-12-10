@@ -1,22 +1,35 @@
+import { withBotLabels } from "./bot-labels.js";
+import "./modal-scroll.js";
 import { clone, clock, total, numbered, wire, move, asText } from "./model.js";
 import { DraftPersistence } from "./persistence.js";
-const tg = window.Telegram?.WebApp,
+import { draftPaste, draftPasteLabel } from "./draft-paste.js";
+import { bandUrl, pageBackText, performanceUrl, showWorkspace, workspaceParams, workspaceText } from "./workspace.js";
+const telegram = window.Telegram?.WebApp;
+const tg = telegram?.initData ? telegram : null,
   $ = (id) => document.getElementById(id);
-const words = {
+const words = withBotLabels("app", {
   ru: {
-    heading: "Ваш черновик",
+    heading: "Ваш черновик", setlist: "Сет-лист", toCatalog: "К репертуару ↓", toSetlist: "К сет-листу ↑",
+    loadShared: "Взять общий сет-лист за основу", saveShared: "Сохранить сет-лист как общий",
+    loadSharedConfirm: "Заменить содержимое личного черновика текущим общим сет-листом?",
+    saveSharedConfirm: "Заменить общий сет-лист выступления этим вариантом?",
+    clearSharedConfirm: "Очистить общий сет-лист выступления?",
+    sharedSaved: "Общий сет-лист сохранён.",
+    sharedWorking: "Сохраняем общий сет-лист…", sharedCheck: "Проверить сохранение общего сет-листа",
+    sharedConflict: "Общий сет-лист изменился. Ваш вариант сохранился в черновике. Возьмите актуальный список за основу, чтобы продолжить.",
     planned: "Плановая длительность",
     plannedHint: "45 — минуты, 1:15 — час и 15 минут, - — очистить",
     plannedSaved: "Плановая длительность сохранена.",
     plannedQueued: "Запрос в очереди. Нажмите, чтобы проверить результат.",
     plannedConflict: "Данные выступления изменились. Проверьте текущую длительность и повторите правку.",
     unknown: "Не задано",
+    setDuration: "Задать длительность",
     current: "Текущий черновик",
-    catalog: "Репертуар",
+    currentShared: "Общий сет-лист", personalDraft: "Мой черновик",
+    replacePersonal: "Заменить сохранённый личный черновик новым вариантом?",
+    approvedProposal: "Общий сет-лист уже утверждён. Всё равно предложить свой вариант?",
+    confirmProposal: "Да, предложить",
     search: "Поиск песни",
-    private:
-      "Черновик сохраняется автоматически. Отправка группе — только по кнопке.",
-    publish: "📤 Предложить группе",
     publishing: "Отправляем предложение в группу…",
     queued: "Предложение в очереди. Нажмите ещё раз, чтобы проверить отправку.",
     failed:
@@ -24,20 +37,17 @@ const words = {
     save: "Повторить сохранение",
     saveOk: "Сохранено", savePending: "Сохраняем…", saveFailed: "Не удалось сохранить",
     historyEmpty: "Пока нет доступных версий или прошлых выступлений.",
-    backDraft: "К черновику", undoLabel: "Отменить последнее действие",
+    backDraft: "К черновику",
     shorter: "запас", longer: "дольше на", onTarget: "ровно по плану",
     repertoireSong: "Песня в репертуаре",
     back: "Вернуться к боту",
-    pause: "пауза",
-    addPause: "＋ Пауза",
-    addPauseBottom: "+ пауза",
-    older: "История",
-    undo: "↶ Undo",
+    pause: "пауза", addPauseBottom: "Добавить паузу",
+    older: "История", editorOptions: "Опции", emptyHistoryHint: "(взять из прошлого выступления)",
     empty:
       "Добавьте песни из репертуара ниже или возьмите прошлый сет-лист за основу.",
     use: "Взять за основу",
     replace:
-      "Заменить набранный список выбранным? Текущие изменения останутся доступны через отмену.",
+      "Заменить набранный список выбранным?",
     limit: "В списке может быть не больше 200 позиций.",
     loading: "Загрузка…",
     saved: "Сохранено в личный черновик. Группе не отправлено.",
@@ -54,7 +64,6 @@ const words = {
     copy: "Скопировать мой список",
     continue: "Продолжить мой ввод",
     copied: "Список скопирован",
-    cancel: "Отмена",
     add: "Добавить",
     pauseTitle: "Длительность паузы",
     editPause: "Изменить паузу",
@@ -62,22 +71,21 @@ const words = {
     pauseChanged: "Пауза изменилась. Закройте окно и откройте её заново.",
     pauseHint: "Без единиц — минуты",
     average: "Средняя пауза",
-    averageShort: "Сред. пауза",
     seconds: "сек",
     averageTitle: "Средняя пауза между песнями",
     averageHint: "В секундах. 0 — без пауз. Отдельные паузы сохраняются.",
     averageGroupHint: "В секундах. Для этого черновика и новых сет-листов коллектива. Уже созданные списки не изменятся.",
     averagePrivateHint: "В секундах. Изменится только ваш черновик. Паузу для новых выступлений задаёт администратор.",
     apply: "Применить",
-    requestAccess: "Запросить права у владельца",
     reload: "Обновите редактор, чтобы получить актуальный каталог.",
-    editSong: "Редактировать песню", addSong: "＋ Добавить песню",
-    songTitle: "Название *", songDuration: "Длительность ММ:СС *",
+    editSong: "Редактировать песню", addSong: "+ Добавить новую песню",
+    songRestored: "Песня восстановлена в репертуаре.",
+    songTitle: "Название *", songDuration: "Длительность ММ:СС *", songExtra: "Дополнительно",
     songLights: "Цвета / свет", songComment: "Комментарий",
     songAliases: "Альтернативные названия — по одному на строку",
     songScope: "Меняется запись репертуара, поэтому правка отразится во всех её вхождениях в рабочих сет-листах. Правки участника требуют одобрения администратора.",
     songSave: "Сохранить", songPending: "Запрос сохраняется ботом…",
-    songDelete: "Удалить песню", songArchived: "Песня перенесена в архив репертуара.",
+    songArchived: "Песня перенесена в архив репертуара.",
     songArchiveConfirm: "Песня исчезнет из репертуара. Её можно будет восстановить из архива.",
     songArchiveDraft: "Песня останется в текущем черновике. Чтобы сохранить следующие правки черновика, уберите её из списка или восстановите из архива.",
     songQueued: "Запрос в очереди. Проверьте сохранение перед новым изменением песни.",
@@ -87,38 +95,43 @@ const words = {
     songReload: "Загрузить актуальную",
   },
   en: {
-    heading: "Private draft",
+    heading: "Private draft", setlist: "Setlist", toCatalog: "Go to repertoire ↓", toSetlist: "Back to setlist ↑",
+    loadShared: "Start from the shared setlist", saveShared: "Save as shared setlist",
+    loadSharedConfirm: "Replace your private draft with the current shared setlist?",
+    saveSharedConfirm: "Replace the shared setlist for this performance with this version?",
+    clearSharedConfirm: "Clear the shared setlist for this performance?",
+    sharedSaved: "Shared setlist saved.",
+    sharedWorking: "Saving the shared setlist…", sharedCheck: "Check shared setlist save",
+    sharedConflict: "The shared setlist changed. Your version is saved as a draft. Start from the current shared setlist to continue.",
     planned: "Planned duration",
     plannedHint: "45 means minutes, 1:15 means 1 hour and 15 minutes, - clears the duration",
     plannedSaved: "Planned duration saved.",
     plannedQueued: "Request queued. Press to check the result.",
     plannedConflict: "The performance changed. Review the current duration and retry.",
     unknown: "Not set",
+    setDuration: "Set duration",
     current: "Current draft",
-    catalog: "Repertoire",
+    currentShared: "Shared setlist", personalDraft: "My draft",
+    replacePersonal: "Replace your saved personal draft with this version?",
+    approvedProposal: "The shared setlist is already approved. Submit your version anyway?",
+    confirmProposal: "Yes, submit",
     search: "Find a song",
-    private:
-      "Draft saved automatically. Only the publish button sends it to the group.",
-    publish: "📤 Suggest to the band",
     publishing: "Sending your proposal…",
     queued: "Proposal queued. Press again to check delivery.",
     failed: "Delivery failed. Your draft is saved; you can retry.",
     save: "Retry save",
     saveOk: "Saved", savePending: "Saving…", saveFailed: "Could not save",
     historyEmpty: "No versions or past performances are available yet.",
-    backDraft: "Back to draft", undoLabel: "Undo last action",
+    backDraft: "Back to draft",
     shorter: "remaining", longer: "over by", onTarget: "on target",
     repertoireSong: "Song in repertoire",
     back: "Back to bot",
-    pause: "pause",
-    addPause: "＋ Pause",
-    addPauseBottom: "+ pause",
-    older: "History",
-    undo: "↶ Undo",
+    pause: "pause", addPauseBottom: "Add a pause",
+    older: "History", editorOptions: "Options", emptyHistoryHint: "(use a past performance)",
     empty: "Add songs below or use a previous performance as a starting point.",
     use: "Use as starting point",
     replace:
-      "Replace this list? Your current changes will remain available through Undo.",
+      "Replace this list with the selected version?",
     limit: "Up to 200 entries are allowed.",
     loading: "Loading…",
     saved: "Saved as your private draft. Not published to the group.",
@@ -134,7 +147,6 @@ const words = {
     copy: "Copy my list",
     continue: "Continue editing",
     copied: "List copied",
-    cancel: "Cancel",
     add: "Add",
     pauseTitle: "Pause duration",
     editPause: "Edit pause",
@@ -142,22 +154,21 @@ const words = {
     pauseChanged: "This pause changed. Close the dialog and reopen it.",
     pauseHint: "Numbers without units mean minutes",
     average: "Average pause",
-    averageShort: "Avg. pause",
     seconds: "s",
     averageTitle: "Average pause between songs",
     averageHint: "In seconds. 0 means no pause. Individual pauses are kept.",
     averageGroupHint: "In seconds. Also applies to new group setlists. Individual pauses are kept.",
     averagePrivateHint: "In seconds. Only your draft changes. Administrators set the default for new performances.",
     apply: "Apply",
-    requestAccess: "Request administrator access",
     reload: "Reopen the editor to refresh the catalog.",
-    editSong: "Edit song", addSong: "＋ Add song",
-    songTitle: "Title *", songDuration: "Duration MM:SS *",
+    editSong: "Edit song", addSong: "+ Add new song",
+    songRestored: "Song restored to the repertoire.",
+    songTitle: "Title *", songDuration: "Duration MM:SS *", songExtra: "More details",
     songLights: "Colors / lighting", songComment: "Comment",
     songAliases: "Alternative titles — one per line",
     songScope: "This updates the repertoire entry and all its occurrences in working setlists. Member edits require administrator approval.",
     songSave: "Save", songPending: "The bot is saving your request…",
-    songDelete: "Delete song", songArchived: "Song moved to the repertoire archive.",
+    songArchived: "Song moved to the repertoire archive.",
     songArchiveConfirm: "The song will be removed from the repertoire. You can restore it from the archive.",
     songArchiveDraft: "The song will stay in this draft. To save further draft edits, remove it from the draft or restore it from the archive.",
     songQueued: "Request queued. Check its result before editing another song.",
@@ -166,12 +177,11 @@ const words = {
     songProposed: "Changes proposed to an administrator. The repertoire stays unchanged until approval.",
     songReload: "Load current song",
   },
-};
+});
 let lang = "ru",
   state = null,
   current = [],
   defaultPause = 5,
-  undos = [],
   preview = null,
   catalogPage = 0,
   busy = false,
@@ -182,6 +192,21 @@ let lang = "ru",
   pauseDialogSerial = 0;
 const t = (key) => words[lang][key] ?? key;
 let session = new URLSearchParams(location.hash.slice(1)).get("session");
+const workspaceBand = workspaceParams.get("band");
+let sharedBase = null, sharedAttempt = null, showingShared = false;
+let pasteView;
+const workspaceDraft = session && workspaceBand && workspaceParams.get("view") === "draft";
+const parentPerformance = workspaceParams.get("performance");
+function draftParentUrl() {
+  const past = workspaceParams.get("past"), page = workspaceParams.get("page");
+  if (!parentPerformance || workspaceParams.get("draft_from") === "list")
+    return bandUrl(workspaceBand, past, page);
+  const url = performanceUrl(workspaceBand, parentPerformance, past, page);
+  if (workspaceParams.get("from") !== "managed") return url;
+  const managed = encodeURIComponent(workspaceParams.get("managed_page") || "0");
+  const origin = workspaceParams.get("schedule_from") === "profile" ? "&schedule_from=profile" : "";
+  return `${url}&from=managed&managed_page=${managed}${origin}`;
+}
 function status(text, error = false) {
   $("status").textContent = text;
   $("status").classList.toggle("error", error);
@@ -189,13 +214,16 @@ function status(text, error = false) {
 function dirty() {
   return saver?.dirty() ?? false;
 }
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function theme() {
   // RU: Данные темы приходят из Telegram; список песен при смене темы не пересоздаём.
   // EN: Apply native theme colors without resetting the in-progress draft.
   const dark =
     tg?.colorScheme === "dark" ||
-    (!tg?.colorScheme && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+    (!tg?.colorScheme && systemTheme.matches);
+  const root = document.documentElement;
+  const scheme = dark ? "dark" : "light";
+  root.dataset.theme = scheme;
   const map = {
     bg_color: "--bg",
     text_color: "--text",
@@ -207,12 +235,21 @@ function theme() {
   for (const [source, target] of Object.entries(map)) {
     const color = tg?.themeParams?.[source];
     if (/^#[0-9a-f]{3,8}$/i.test(color ?? ""))
-      document.documentElement.style.setProperty(target, color);
-    else document.documentElement.style.removeProperty(target);
+      root.style.setProperty(target, color);
+    else root.style.removeProperty(target);
   }
+  root.style.removeProperty("color-scheme");
+  root.style.removeProperty("background-color");
+  if (!tg) return;
+  const background = getComputedStyle(root).getPropertyValue("--bg").trim();
+  if (!/^#[0-9a-f]{6}$/i.test(background)) return;
+  try { sessionStorage.setItem("setlistbot.start-theme", JSON.stringify({ scheme, background })); }
+  catch { /* Startup can still read Telegram's launch colors. */ }
+  if (tg.isVersionAtLeast?.("6.1")) tg.setBackgroundColor?.(background);
 }
 theme();
 tg?.onEvent?.("themeChanged", theme);
+systemTheme.addEventListener("change", theme);
 tg?.ready?.();
 tg?.expand?.();
 async function api(operation, payload = {}, method = "GET") {
@@ -226,7 +263,7 @@ async function api(operation, payload = {}, method = "GET") {
     response = await fetch(url, {
       method,
       headers: {
-        Authorization: `tma ${tg?.initData ?? ""}`,
+        ...(tg ? { Authorization: `tma ${tg.initData}` } : {}),
         ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
       },
       body: method === "POST" ? JSON.stringify(body) : undefined,
@@ -238,6 +275,10 @@ async function api(operation, payload = {}, method = "GET") {
         ? "Нет связи. Изменения остались на экране — повторите сохранение."
         : "Connection failed. Your changes remain on screen; retry saving.",
     );
+  }
+  if (operation === "export_download" && response.ok) {
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    return { blob: await response.blob(), name: /filename="([^"\r\n]+)"/.exec(disposition)?.[1] ?? "setlist.pdf" };
   }
   const data = await response.json();
   if (!response.ok) {
@@ -252,23 +293,27 @@ function withKeys(items) {
   // EN: Occurrence identity is independent of the catalog song ID.
   return items.map((item) => ({ ...clone(item), key: crypto.randomUUID() }));
 }
-function remember() {
-  undos.push({ entries: clone(current), gap: defaultPause });
-  if (undos.length > 50) undos.shift();
-  publishAttempt = null;
-}
-function change(next, gap = defaultPause) {
-  if (busy) return;
+function change(next, gap = defaultPause, updateGroupDefault = false) {
+  if (busy) return false;
   if (next.length > 200) {
     status(t("limit"), true);
-    return;
+    return false;
   }
-  remember();
+  if (!mayReplacePersonalDraft()) return false;
+  showingShared = false;
+  publishAttempt = null;
   current = next;
   defaultPause = gap;
-  saver?.setDraft(current, defaultPause);
+  saver?.setDraft(current, defaultPause, updateGroupDefault);
   render();
   status(t("dirty"));
+  return true;
+}
+function mayReplacePersonalDraft() {
+  if (showingShared && state.entries.length
+    && JSON.stringify([wire(state.entries), state.default_pause_seconds]) !== JSON.stringify([wire(current), defaultPause])
+    && !confirm(t("replacePersonal"))) return false;
+  return true;
 }
 function songEntry(song) {
   return {
@@ -294,6 +339,16 @@ function button(text, label, handler, className) {
   b.addEventListener("click", handler);
   return b;
 }
+let indexedCatalog;
+let songsById;
+function catalogIndex() {
+  if (indexedCatalog !== state.catalog) {
+    indexedCatalog = state.catalog;
+    songsById = new Map(indexedCatalog.map(song => [song.id, song]));
+  }
+  return songsById;
+}
+
 function render() {
   if (!state) return;
   $("event").textContent = [state.group, state.date, state.title]
@@ -302,13 +357,18 @@ function render() {
   $("catalog").inert = busy;
   $("setlist").inert = busy;
   $("older").disabled = busy;
+  $("older").hidden = !preview && !current.length;
+  $("empty-history").hidden = !!preview || !!current.length;
+  $("empty-history").disabled = busy;
+  $("paste-setlist").disabled = busy || !!preview || !!saver?.blocked;
   $("average-pause").disabled = busy || !!preview;
-  $("average-pause").textContent = t("averageShort");
+  $("average-pause").textContent = t("average");
   $("average-pause").setAttribute("aria-label", `${t("average")}: ${preview?.default_pause_seconds ?? defaultPause}${t("seconds")}`);
   $("use-history").disabled = busy;
   const items = preview?.entries ?? current,
     numbers = numbered(items);
-  $("setlist").replaceChildren();
+  const catalog = catalogIndex();
+  const rows = document.createDocumentFragment();
   items.forEach((item, index) => {
     const row = node(
       "li",
@@ -353,13 +413,13 @@ function render() {
       row.append(edit);
     } else {
       row.append(node("span", item.title, "song-name"));
-      if (!preview && state.catalog.some(song => song.id === item.song_id))
+      if (!preview && catalog.has(item.song_id))
         row.append(button("✎", `${t("editSong")}: ${item.title}`, () => openSong(item.song_id), "song-edit"));
     }
     row.append(node("span", clock(item.duration_seconds), "song-time"));
     if (
       item.kind === "song" &&
-      !state.catalog.some((song) => song.id === item.song_id)
+      !catalog.has(item.song_id)
     ) {
       row.classList.add("unavailable");
       row.title = t("missing");
@@ -372,8 +432,9 @@ function render() {
     );
     remove.disabled = !!preview;
     row.append(remove);
-    $("setlist").append(row);
+    rows.append(row);
   });
+  $("setlist").replaceChildren(rows);
   const seconds = preview ? preview.seconds : total(current, defaultPause);
   const target = state.planned_seconds;
   const delta = target - seconds;
@@ -382,8 +443,8 @@ function render() {
   $("planned").textContent = canEdit ? "" : plan;
   $("planned").hidden = canEdit;
   $("planned-edit").hidden = !canEdit;
-  $("planned-edit").textContent = plan;
-  $("planned-edit").setAttribute("aria-label", `${t("planned")}: ${plan}`);
+  $("planned-edit").textContent = target ? plan : t("setDuration");
+  $("planned-edit").setAttribute("aria-label", target ? `${t("planned")}: ${plan}` : t("setDuration"));
   $("planned-delta").textContent = !target ? "" : delta === 0
     ? `· ${t("onTarget")}`
     : `· ${t(delta > 0 ? "shorter" : "longer")} ${clock(Math.abs(delta))}`;
@@ -392,39 +453,52 @@ function render() {
   $("empty").textContent = t("empty");
   $("history-label").textContent = preview
     ? `${preview.label} · ${clock(preview.seconds)}`
-    : t("current");
+    : t(showingShared ? "currentShared" : "current");
+  $("history").hidden = !preview;
   $("newer").hidden = !preview;
   $("newer").disabled = busy;
   $("use-history").hidden = !preview;
   $("catalog").hidden = !!preview;
-  $("undo").disabled = !undos.length || !!preview || busy;
-  $("add-pause").disabled = !!preview || busy;
+  $("jump-catalog").hidden = !!preview;
   $("add-pause-bottom").disabled = !!preview || busy;
   $("add-pause-bottom").hidden = !!preview;
   renderSaveStatus();
   $("publish").disabled =
     !!preview || !current.length || busy || !!saver?.blocked;
+  $("load-shared").hidden = !state.can_set_group_default || !!preview || !current.length;
+  $("load-shared").disabled = busy || !!sharedAttempt || !!saver?.blocked;
+  $("load-personal").hidden = !showingShared || !!preview;
+  $("load-personal").disabled = busy;
+  $("load-personal").textContent = t("personalDraft");
+  $("save-shared").hidden = !!preview || ((!sharedBase || sharedBase.approved) && !sharedAttempt);
+  $("shared-editor-actions").hidden = ["save-shared", "load-personal"].every(id => $(id).hidden);
+  $("save-shared").disabled = busy || !!saver?.blocked;
+  $("save-shared").textContent = t(sharedAttempt ? "sharedCheck" : "saveShared");
   dirty()
     ? tg?.enableClosingConfirmation?.()
     : tg?.disableClosingConfirmation?.();
   renderCatalog();
 }
-function renderCatalog() {
-  if (!state) return;
-  $("add-song").textContent = t("addSong");
+function songLabels() {
   for (const [id, word] of Object.entries({
-    "song-title-label": "songTitle", "song-duration-label": "songDuration",
+    "song-title-label": "songTitle", "song-duration-label": "songDuration", "song-extra-label": "songExtra",
     "song-lights-label": "songLights", "song-comment-label": "songComment",
     "song-aliases-label": "songAliases", "song-scope": "songScope",
     "song-cancel": catalogAttempt ? "close" : "cancel", "song-reload": "songReload",
   })) $(id).textContent = t(word);
-  const query = $("search").value.toLocaleLowerCase().replaceAll("ё", "е");
-  const songs = state.catalog.filter((song) =>
+}
+let visibleCatalog;
+function renderCatalog() {
+  if (!state || preview) return;
+  const query = $("search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
+  if (visibleCatalog?.source === state.catalog && visibleCatalog.query === query && visibleCatalog.page === catalogPage) return;
+  const songs = !query ? state.catalog : state.catalog.filter((song) =>
     song.title.toLocaleLowerCase().replaceAll("ё", "е").includes(query),
   );
   const pages = Math.max(1, Math.ceil(songs.length / 40));
   catalogPage = Math.min(catalogPage, pages - 1);
-  $("catalog-list").replaceChildren();
+  visibleCatalog = { source: state.catalog, query, page: catalogPage };
+  const rows = document.createDocumentFragment();
   songs.slice(catalogPage * 40, (catalogPage + 1) * 40).forEach((song) => {
     const row = node("div", undefined, "catalog-entry"),
       handle = button(
@@ -445,12 +519,27 @@ function renderCatalog() {
       button(
         "+",
         lang === "ru" ? "Добавить песню" : "Add song",
-        () => change([...current, songEntry(song)]),
+        () => {
+          const top = row.getBoundingClientRect().top;
+          if (!change([...current, songEntry(song)])) return;
+          if (!query) {
+            document.scrollingElement?.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: "instant" });
+            return;
+          }
+          $("search").value = "";
+          catalogPage = 0;
+          renderCatalog();
+          $("search").focus({ preventScroll: true });
+          scheduleFieldAlignment();
+        },
         "add",
       ),
     );
-    $("catalog-list").append(row);
+    rows.append(row);
   });
+  $("catalog-list").replaceChildren(rows);
+  $("catalog-empty").textContent = songs.length ? "" : workspaceText(lang, query ? "noMatches" : "noSongs");
+  $("catalog-pages").hidden = pages === 1;
   $("page-label").textContent = `${catalogPage + 1} / ${pages}`;
   $("page-prev").disabled = catalogPage === 0;
   $("page-next").disabled = catalogPage + 1 >= pages;
@@ -557,7 +646,7 @@ function startDrag(event, source) {
   handle.addEventListener("pointercancel", cancel);
   scrollFrame = requestAnimationFrame(auto);
 }
-$("older").addEventListener("click", async () => {
+async function openHistory() {
   if (busy || !state) return;
   const dialog = $("history-dialog"), list = $("history-sources");
   list.textContent = t("loading");
@@ -586,7 +675,8 @@ $("older").addEventListener("click", async () => {
   } catch (error) {
     list.textContent = error.message;
   }
-});
+}
+for (const id of ["older", "empty-history"]) $(id).addEventListener("click", openHistory);
 $("newer").addEventListener("click", () => {
   preview = null;
   render();
@@ -594,7 +684,7 @@ $("newer").addEventListener("click", () => {
 $("use-history").addEventListener("click", () => {
   if (!preview) return;
   if (dirty() && !confirm(t("replace"))) return;
-  const catalog = new Map(state.catalog.map((song) => [song.id, song]));
+  const catalog = catalogIndex();
   const replacement = preview.entries.map((item) => {
     if (item.kind === "pause") return item;
     const song = catalog.get(item.song_id);
@@ -611,39 +701,20 @@ $("use-history").addEventListener("click", () => {
   preview = null;
   change(withKeys(replacement), gap);
 });
-$("undo").addEventListener("click", () => {
-  if (undos.length) {
-    const previous = undos.pop();
-    current = previous.entries;
-    defaultPause = previous.gap;
-    publishAttempt = null;
-    saver?.setDraft(current, defaultPause);
-    render();
-    status(dirty() ? t("dirty") : t("ready"));
-  }
-});
+for (const [trigger, heading] of [["jump-catalog", "catalog-heading"], ["jump-setlist", "setlist-heading"]]) {
+  $(trigger).addEventListener("click", () => {
+    $(heading).focus({ preventScroll: true });
+    $(heading).scrollIntoView({ block: "start" });
+  });
+}
 $("search").addEventListener("input", () => {
   catalogPage = 0;
   renderCatalog();
 });
-let searchScrollFrame = 0,
-  pointerInProgress = false,
+let pointerInProgress = false,
   searchPointer = false,
-  searchClick = false;
-function alignSearch() {
-  cancelAnimationFrame(searchScrollFrame);
-  searchScrollFrame = requestAnimationFrame(() => {
-    const search = $("search");
-    if (document.activeElement !== search) return;
-    // RU: iOS может сдвинуть видимую область при открытии клавиатуры.
-    // EN: Re-align after keyboard/viewport changes, not just before its animation.
-    const visibleTop = window.visualViewport?.offsetTop ?? 0;
-    const safeTop = Math.max(tg?.contentSafeAreaInset?.top ?? 0, tg?.safeAreaInset?.top ?? 0);
-    const offset = search.getBoundingClientRect().top - visibleTop - safeTop - 12;
-    if (Math.abs(offset) > 1)
-      window.scrollTo({ top: window.scrollY + offset, behavior: "instant" });
-  });
-}
+  searchClick = false,
+  searchInset = 0;
 function settleSearchLayout() {
   requestAnimationFrame(() => {
     // RU: Не меняем размеры страницы посреди тапа или перетаскивания.
@@ -652,8 +723,12 @@ function settleSearchLayout() {
       document.body.classList.remove("search-active");
   });
 }
+function searchResultAdd(target) {
+  return $("search").value.trim() && target instanceof Element && target.closest("#catalog-list .add");
+}
 function leaveSearch(event) {
-  if (event.target instanceof Element && event.target.closest("#search, label[for='search']"))
+  if (event.target instanceof Element && (event.target.closest("#search, label[for='search']")
+      || searchResultAdd(event.target)))
     return;
   if (document.activeElement === $("search")) $("search").blur();
   settleSearchLayout();
@@ -662,14 +737,14 @@ $("search").addEventListener("focus", () => {
   // RU: Новый вход в поиск начинает новый запрос; редактирование текущего не очищаем.
   // EN: Clear only on re-entry, never on input, autosave or cursor movement.
   $("search").value = "";
+  searchInset = 0;
   catalogPage = 0;
   renderCatalog();
   document.body.classList.add("search-active");
-  alignSearch();
 });
 $("search").addEventListener("blur", settleSearchLayout);
 $("search").addEventListener("keydown", (event) => {
-  if (!event.isComposing && ["Enter", "Escape"].includes(event.key)) {
+  if (!event.isComposing && event.key === "Escape") {
     event.preventDefault();
     $("search").blur();
   }
@@ -677,6 +752,7 @@ $("search").addEventListener("keydown", (event) => {
 document.addEventListener("pointerdown", (event) => {
   pointerInProgress = true;
   searchPointer = event.target instanceof Element && !!event.target.closest("#search");
+  if (document.activeElement === $("search") && searchResultAdd(event.target)) event.preventDefault();
   leaveSearch(event);
 }, true);
 for (const name of ["pointerup", "pointercancel"])
@@ -689,18 +765,126 @@ for (const name of ["pointerup", "pointercancel"])
     pointerInProgress = false;
     searchPointer = false;
     settleSearchLayout();
+    if (fieldAlignmentPending) scheduleFieldAlignment();
   }, true);
 // RU/EN: Also handle keyboard activation and synthetic clicks without pointer events.
 document.addEventListener("click", event => {
-  if (searchClick) {
+  if (searchClick || searchResultAdd(event.target)) {
     searchClick = false;
     return;
   }
   leaveSearch(event);
 }, true);
-window.addEventListener("resize", alignSearch);
-window.visualViewport?.addEventListener("resize", alignSearch);
-window.visualViewport?.addEventListener("scroll", alignSearch);
+const mobileInput = matchMedia("(max-width: 640px), (any-pointer: coarse)");
+const viewport = window.visualViewport;
+const textInputTypes = new Set(["text", "search", "number", "tel", "email", "url", "password"]);
+
+function editableText(field) {
+  return (field instanceof HTMLInputElement && textInputTypes.has(field.type)
+    || field instanceof HTMLTextAreaElement) && !field.readOnly && !field.disabled;
+}
+
+function hintDone(event) {
+  if (editableText(event.target)) event.target.enterKeyHint = "done";
+}
+
+document.addEventListener("pointerdown", hintDone, true);
+document.addEventListener("focusin", hintDone);
+document.addEventListener("keydown", event => {
+  const field = event.target;
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+  if (!editableText(field) && !(field instanceof HTMLInputElement && field.type === "date")) return;
+  if (event.shiftKey && field instanceof HTMLTextAreaElement) return;
+  event.preventDefault();
+  field.blur();
+}, true);
+document.addEventListener("click", event => {
+  if (!(event.target instanceof Element)) return;
+  for (const menu of document.querySelectorAll(".action-menu[open]")) {
+    if (!menu.contains(event.target) || event.target.closest(".action-menu-list a, .action-menu-list button"))
+      menu.open = false;
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const menu = event.target.closest?.(".action-menu[open]");
+  if (menu) {
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+});
+let fieldFrame = 0, fieldAlignmentPending = false, fieldContainer = null, lastViewportTop = 0;
+
+function alignFocusedField() {
+  const root = document.documentElement;
+  const layoutHeight = root.clientHeight;
+  const zoomed = viewport && Math.abs(viewport.scale - 1) > .01;
+  const visibleTop = zoomed ? 0 : viewport?.offsetTop ?? 0;
+  const visibleHeight = zoomed ? layoutHeight : viewport?.height ?? layoutHeight;
+  const covered = Math.max(0, layoutHeight - visibleTop - visibleHeight);
+  lastViewportTop = viewport?.offsetTop ?? 0;
+  root.style.setProperty("--keyboard-top", `${visibleTop}px`);
+  root.style.setProperty("--keyboard-bottom", `${covered}px`);
+  root.style.setProperty("--visible-height", `${visibleHeight}px`);
+  root.style.setProperty("--layout-height", `${layoutHeight}px`);
+
+  const field = document.activeElement;
+  const editable = editableText(field);
+  const mobile = mobileInput.matches || covered > 48;
+  document.body.classList.toggle("search-keyboard", field === $("search") && !zoomed && covered > 48);
+  const dialog = editable ? field.closest("dialog[open]") : null;
+  const container = editable && !zoomed && mobile ? dialog ?? document.body : null;
+  if (fieldContainer !== container) {
+    fieldContainer?.classList.remove("keyboard-focus");
+    fieldContainer = container;
+    fieldContainer?.classList.add("keyboard-focus");
+  }
+  if (!editable || zoomed || (!mobile && field !== $("search"))) return;
+
+  const safeTop = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+  let target = visibleTop + safeTop + 12;
+  if (field === $("search") && getComputedStyle(field.closest(".workspace")).display !== "grid") {
+    const songs = document.querySelectorAll("#setlist .entry:not(.pause)");
+    const firstVisible = songs[Math.max(0, songs.length - 2)] ?? $("setlist-heading");
+    const gap = field.getBoundingClientRect().top - firstVisible.getBoundingClientRect().top;
+    const room = Math.max(0, visibleHeight - safeTop - field.offsetHeight - 68);
+    searchInset = Math.max(searchInset, gap);
+    target += Math.min(searchInset, room);
+  }
+  if (dialog) {
+    const heading = dialog.querySelector(".sheet-heading");
+    const stickyHeight = heading && getComputedStyle(heading).position === "sticky"
+      ? heading.getBoundingClientRect().height : 0;
+    target = Math.max(target, dialog.getBoundingClientRect().top + stickyHeight + 10);
+  }
+  const offset = field.getBoundingClientRect().top - target;
+  if (Math.abs(offset) <= 1) return;
+  const scroller = dialog ?? document.scrollingElement;
+  scroller?.scrollTo({ top: scroller.scrollTop + offset, behavior: "instant" });
+}
+
+function scheduleFieldAlignment() {
+  fieldAlignmentPending = true;
+  if (fieldFrame || pointerInProgress) return;
+  fieldFrame = requestAnimationFrame(() => {
+    fieldFrame = 0;
+    if (pointerInProgress) return;
+    fieldAlignmentPending = false;
+    alignFocusedField();
+  });
+}
+
+alignFocusedField();
+document.addEventListener("focusin", scheduleFieldAlignment);
+document.addEventListener("focusout", scheduleFieldAlignment);
+document.addEventListener("close", scheduleFieldAlignment, true);
+window.addEventListener("resize", scheduleFieldAlignment);
+viewport?.addEventListener("resize", scheduleFieldAlignment);
+viewport?.addEventListener("scroll", () => {
+  if (viewport.offsetTop !== lastViewportTop) scheduleFieldAlignment();
+});
+tg?.onEvent?.("viewportChanged", scheduleFieldAlignment);
 $("page-prev").addEventListener("click", () => {
   catalogPage--;
   renderCatalog();
@@ -710,6 +894,9 @@ $("page-next").addEventListener("click", () => {
   renderCatalog();
 });
 let editingSong = null, catalogAttempt = null, catalogRequest = null, songSubmitting = false;
+let songWorkspace = null, catalogOperation = null, songMode = "edit";
+const songApi = (...args) => (songWorkspace?.api ?? api)(...args);
+const songActionLabel = () => t(songMode === "restore" ? "restoreSong" : "songSave");
 function fillSong(song) {
   $("song-title").value = song?.title ?? "";
   $("song-duration").value = song?.duration ?? "";
@@ -721,8 +908,8 @@ function fillSong(song) {
 function lockSongFields(locked) {
   for (const element of $("song-form").querySelectorAll("input, textarea")) element.disabled = locked;
 }
-async function openSong(id = null) {
-  if (!state || busy || preview) return;
+async function openSong(id = null, workspace = null, mode = "edit") {
+  if ((!state && !workspace) || busy || preview) return;
   if (catalogAttempt) {
     // RU: Потерянный ответ повторяется с прежним ID, а не создаёт новую песню.
     // EN: Resume an unresolved operation before accepting another catalog mutation.
@@ -733,17 +920,25 @@ async function openSong(id = null) {
   busy = true;
   render();
   try {
-    editingSong = id ? await api("song", { song_id: id }) : null;
-    fillSong(editingSong);
-    lockSongFields(false);
+    songWorkspace = workspace;
+    songMode = mode;
+    if (workspace) lang = workspace.language;
+    const source = id ? await songApi("song", { song_id: id }) : null;
+    editingSong = mode === "copy" ? null : source;
+    fillSong(mode === "copy" ? { ...source, title: "", aliases: [] } : source);
+    $("song-extra").open = Boolean(source);
+    lockSongFields(mode === "restore");
+    songLabels();
     $("song-error").textContent = "";
-    $("song-dialog-title").textContent = t(id ? "repertoireSong" : "addSong");
-    $("song-submit").textContent = t("songSave");
-    $("song-delete").textContent = t("songDelete");
-    $("song-delete").hidden = !editingSong || !state.can_set_group_default;
+    $("song-dialog-title").textContent = t(
+      mode === "copy" ? "copySong" : mode === "restore" ? "restoreSong" : id ? "repertoireSong" : "addSong",
+    );
+    $("song-submit").textContent = songActionLabel();
+    $("song-delete").textContent = workspace?.archiveLabel ?? t("songDelete");
+    $("song-delete").hidden = !editingSong || !!editingSong.archived || !(workspace?.admin ?? state?.can_set_group_default);
     $("song-reload").hidden = true;
     $("song-dialog").showModal();
-  } catch (error) { status(error.message, true); }
+  } catch (error) { (workspace?.status ?? status)(error.message, true); }
   finally { busy = false; render(); }
 }
 $("add-song").addEventListener("click", () => openSong());
@@ -756,7 +951,7 @@ $("song-dialog").addEventListener("cancel", event => {
 $("song-reload").addEventListener("click", async () => {
   if (!editingSong || songSubmitting) return;
   try {
-    editingSong = await api("song", { song_id: editingSong.id });
+    editingSong = await songApi("song", { song_id: editingSong.id });
     fillSong(editingSong);
     $("song-error").textContent = "";
     $("song-reload").hidden = true;
@@ -765,7 +960,7 @@ $("song-reload").addEventListener("click", async () => {
 async function refreshRepertoire() {
   const updated = await api("state");
   state.catalog = updated.catalog;
-  const catalog = new Map(updated.catalog.map(song => [song.id, song]));
+  const catalog = catalogIndex();
   const refresh = items => items.map(item => {
     const song = item.kind === "song" && catalog.get(item.song_id);
     return song ? { ...item, title: song.title, duration_seconds: song.duration_seconds, version: song.version } : item;
@@ -773,22 +968,24 @@ async function refreshRepertoire() {
   // RU: Порядок/повторы/паузы неизменны. Отмена порядка не отменяет правку репертуара.
   // EN: Refresh all occurrences, including Undo, without replacing the user's draft.
   current = refresh(current);
-  undos = undos.map(item => ({ ...item, entries: refresh(item.entries) }));
-  saver.setDraft(current, defaultPause);
+  if (showingShared) {
+    state = updated;
+    persistence();
+  } else saver.setDraft(current, defaultPause);
   render();
 }
 $("song-delete").addEventListener("click", () => {
-  if (!editingSong || !state?.can_set_group_default || catalogAttempt || songSubmitting) return;
+  if (!editingSong || !(songWorkspace?.admin ?? state?.can_set_group_default) || catalogAttempt || songSubmitting) return;
   const used = current.some(item => item.song_id === editingSong.id);
   const warning = used ? `\n\n${t("songArchiveDraft")}` : "";
-  if (confirm(`${editingSong.title}\n\n${t("songArchiveConfirm")}${warning}`)) void submitSong(true);
+  if (confirm(`${editingSong.title}\n\n${t("songArchiveConfirm")}${warning}`)) void submitSong("catalog_archive");
 });
 $("song-form").addEventListener("submit", event => {
   event.preventDefault();
-  void submitSong();
+  void submitSong(songMode === "restore" ? "catalog_restore" : "catalog_save");
 });
-async function submitSong(archive = false) {
-  if (songSubmitting || !saver) return;
+async function submitSong(operation) {
+  if (songSubmitting || (!saver && !songWorkspace)) return;
   const song = editingSong;
   songSubmitting = true;
   busy = true;
@@ -796,18 +993,17 @@ async function submitSong(archive = false) {
   $("song-cancel").disabled = true;
   $("song-reload").disabled = true;
   $("song-delete").disabled = true;
-  saver.pause();
+  saver?.pause();
   render();
   try {
     if (!catalogAttempt) {
-      await saver.flush();
+      await saver?.flush();
+      catalogOperation = operation;
       catalogAttempt = {
         request_id: crypto.randomUUID(), song_id: song?.id ?? null,
         expected: song?.version ?? null,
       };
-      if (archive) {
-        catalogAttempt.archive = true;
-      } else {
+      if (operation === "catalog_save") {
         catalogAttempt.fields = {
           title: $("song-title").value.trim(), duration_seconds: $("song-duration").value.trim(),
           bpm: $("song-bpm").value ? Number($("song-bpm").value) : null,
@@ -819,12 +1015,12 @@ async function submitSong(archive = false) {
     lockSongFields(true);
     $("song-error").textContent = t("songPending");
     let result = catalogRequest
-      ? await api("catalog_status", { request: catalogRequest })
-      : await api(catalogAttempt.archive ? "catalog_archive" : "catalog_save", catalogAttempt, "POST");
+      ? await songApi("catalog_status", { request: catalogRequest })
+      : await songApi(catalogOperation, catalogAttempt, "POST");
     catalogRequest = result.request;
     for (let i = 0; result.status === "pending" && i < 30; i++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
-      result = await api("catalog_status", { request: catalogRequest });
+      result = await songApi("catalog_status", { request: catalogRequest });
     }
     if (result.status === "pending") {
       $("song-error").textContent = t("songQueued");
@@ -838,24 +1034,29 @@ async function submitSong(archive = false) {
       throw error;
     }
     // Keep the receipt until catalog refresh succeeds; retry must not save twice.
-    await refreshRepertoire();
+    if (songWorkspace) await songWorkspace.refresh();
+    else await refreshRepertoire();
     catalogAttempt = catalogRequest = null;
     $("song-dialog").close();
-    status(t(result.archived ? "songArchived" : result.proposed ? "songProposed" : "songSaved"));
+    (songWorkspace?.status ?? status)(t(
+      result.archived ? "songArchived" : catalogOperation === "catalog_restore" ? "songRestored"
+        : result.proposed ? "songProposed" : "songSaved",
+    ));
   } catch (error) {
     // Explicit validation rejection means nothing was queued. Network failures stay retryable.
     if (!catalogRequest && error.data) catalogAttempt = null;
     $("song-error").textContent = error.message;
-    if (!catalogAttempt) lockSongFields(false);
+    if (!catalogAttempt) lockSongFields(songMode === "restore");
     $("song-reload").hidden = !editingSong || error.data?.error !== "conflict";
-    $("song-submit").textContent = t(catalogAttempt ? "songCheck" : "songSave");
+    $("song-submit").textContent = catalogAttempt ? t("songCheck") : songActionLabel();
   } finally {
     songSubmitting = busy = false;
     $("song-submit").disabled = false;
     $("song-cancel").disabled = false;
+    $("song-cancel").textContent = t(catalogAttempt ? "close" : "cancel");
     $("song-reload").disabled = false;
     $("song-delete").disabled = !!catalogAttempt;
-    saver.resume();
+    saver?.resume();
     render();
   }
 }
@@ -874,7 +1075,6 @@ function openPause(index = null) {
   $("pause-dialog").showModal();
   $("pause-value").focus();
 }
-$("add-pause").addEventListener("click", () => openPause());
 $("add-pause-bottom").addEventListener("click", () => {
   if (performance.now() >= suppressPauseClickUntil) openPause();
 });
@@ -895,7 +1095,7 @@ $("average-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const gap = Number($("average-value").value);
   if (!Number.isInteger(gap) || gap < 0 || gap > 86400) return;
-  if (gap !== defaultPause) change(clone(current), gap);
+  if (gap !== defaultPause) change(clone(current), gap, state.can_set_group_default);
   $("average-dialog").close();
 });
 $("pause-form").addEventListener("submit", async (event) => {
@@ -1020,7 +1220,9 @@ function persistence() {
   saver = new DraftPersistence(
     state.version,
     current,
-    (payload) => api("save", payload, "POST"),
+    (payload) => api("save", workspaceDraft
+      ? { ...payload, update_group_default: payload.update_group_default === true }
+      : payload, "POST"),
     (saved, unchanged) => {
       if (saved.metadata_version < state.metadata_version) {
         saved.metadata_version = state.metadata_version;
@@ -1056,6 +1258,7 @@ $("save").addEventListener("click", async () => {
 });
 $("publish").addEventListener("click", async () => {
   if (busy || preview || !saver || saver.blocked) return;
+  if (!publishAttempt && !mayReplacePersonalDraft()) return;
   busy = true;
   saver.pause();
   render();
@@ -1064,13 +1267,22 @@ $("publish").addEventListener("click", async () => {
     publishAttempt ??= {
       version: state.version,
       entries: wire(current),
+      default_pause_seconds: defaultPause,
       request_id: crypto.randomUUID(),
     };
     status(t("publishing"));
     let result = await api("publish", publishAttempt, "POST");
+    while (result.status === "confirm_approved") {
+      if (!await confirmProposal()) { publishAttempt = null; status(""); return; }
+      publishAttempt.approved_version = result.approved_version;
+      result = await api("publish", publishAttempt, "POST");
+    }
     if (result.version !== undefined) {
       state.version = result.version;
       saver.version = result.version;
+      state.entries = clone(current);
+      state.default_pause_seconds = defaultPause;
+      showingShared = false;
     }
     // RU: Закрываем только после подтверждения доставки outbox, не после постановки в очередь.
     // EN: No Bot API token in the web process; the existing worker confirms actual delivery.
@@ -1084,18 +1296,153 @@ $("publish").addEventListener("click", async () => {
     }
     if (result.status === "delivered") {
       tg?.disableClosingConfirmation?.();
-      status(
-        lang === "ru"
-          ? "Предложение отправлено в группу."
-          : "Proposal sent to the group.",
-      );
-      tg?.close?.();
+      const target = performanceUrl(state.group_id, state.concert_id, workspaceParams.get("past"), workspaceParams.get("page"));
+      const managed = workspaceParams.get("from") === "managed" ? new URLSearchParams({
+        from: "managed", managed_page: workspaceParams.get("managed_page") || "0",
+        schedule_from: workspaceParams.get("schedule_from") || "",
+      }) : "";
+      location.assign(`${target}${managed ? `&${managed}` : ""}&published=1`);
     } else if (result.status === "failed") {
       publishAttempt = null;
       status(t("failed"), true);
     } else status(t("queued"));
   } catch (error) {
     saveError(error);
+  } finally {
+    busy = false;
+    saver.resume();
+    render();
+  }
+});
+function confirmProposal() {
+  return new Promise(resolve => {
+    const dialog = node("dialog", undefined, "shared-tools");
+    const heading = node("h2", t("approvedProposal"));
+    heading.id = "confirm-proposal-title";
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const actions = node("div", undefined, "toolbar");
+    actions.append(button(t("cancel"), t("cancel"), () => dialog.close()),
+      button(t("confirmProposal"), t("confirmProposal"), () => dialog.close("submit"), "primary"));
+    dialog.append(heading, actions);
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => { resolve(dialog.returnValue === "submit"); dialog.remove(); }, { once: true });
+    dialog.showModal();
+  });
+}
+function selectPersonalDraft() {
+  showingShared = false;
+  current = withKeys(state.entries);
+  defaultPause = state.default_pause_seconds;
+  persistence();
+}
+$("load-personal").addEventListener("click", () => {
+  if (!showingShared || busy) return;
+  selectPersonalDraft();
+  render();
+});
+$("paste-setlist").addEventListener("click", () => {
+  if (!state || !saver || busy || preview || saver.blocked) return;
+  if (!pasteView) {
+    pasteView = draftPaste({
+      root: $("draft-paste"), language: lang, request: api,
+      draftSize: () => (showingShared ? state.entries : current).length,
+      apply: pasteIntoDraft,
+      close: applied => {
+        $("editor").hidden = false;
+        if (!workspaceDraft) tg?.BackButton?.hide?.();
+        if (applied) {
+          $("setlist-heading").focus({ preventScroll: true });
+          $("setlist-heading").scrollIntoView({ block: "start" });
+        } else $("editor-options").focus();
+      },
+    });
+    if (!workspaceDraft) onTelegramBack(() => pasteView.back());
+  }
+  if (!workspaceDraft) tg?.BackButton?.show?.();
+  $("paste-setlist").closest("details").open = false;
+  $("editor").hidden = true;
+  pasteView.open($("event").textContent);
+});
+function pasteIntoDraft(songs, append) {
+  if (!saver || busy || preview || saver.blocked) return false;
+  const count = (showingShared ? state.entries : current).length;
+  if (!songs.length || songs.length + (append ? count : 0) > 200) return false;
+  if (showingShared) selectPersonalDraft();
+  const revisions = new Map(catalogIndex());
+  for (const song of songs) {
+    if (!revisions.has(song.id) || revisions.get(song.id).version < song.version) {
+      revisions.set(song.id, song);
+    }
+  }
+  state.catalog = [...revisions.values()];
+  const incoming = songs.map(song => songEntry(revisions.get(song.id)));
+  if (!append) return change(incoming);
+  const refreshed = new Map(incoming.map(song => [song.song_id, song]));
+  const retained = current.map(entry => {
+    const updated = refreshed.get(entry.song_id);
+    return updated ? { ...updated, key: entry.key, pause_before: entry.pause_before } : entry;
+  });
+  return change([...retained, ...incoming]);
+}
+$("load-shared").addEventListener("click", async () => {
+  if (busy || sharedAttempt || preview || !confirm(t("loadSharedConfirm"))) return;
+  busy = true;
+  render();
+  try {
+    const next = await api("draft_shared");
+    sharedBase = next;
+    busy = false;
+    change(withKeys(next.entries), next.default_pause_seconds);
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    busy = false;
+    render();
+  }
+});
+$("save-shared").addEventListener("click", async () => {
+  if (busy || preview || !saver || saver.blocked) return;
+  if (!sharedAttempt && (!sharedBase || sharedBase.approved
+    || !confirm(t(current.length ? "saveSharedConfirm" : "clearSharedConfirm")))) return;
+  busy = true;
+  saver.pause();
+  render();
+  try {
+    if (!sharedAttempt) {
+      await saver.flush();
+      sharedAttempt = { body: {
+        action: "edit", version: sharedBase.version, token: sharedBase.token,
+        entries: wire(current), default_pause_seconds: defaultPause, request_id: crypto.randomUUID(),
+      } };
+    }
+    status(t("sharedWorking"));
+    const readReceipt = () => api("catalog_status", { request: sharedAttempt.receipt });
+    let result = sharedAttempt.receipt ? await readReceipt()
+      : await api("shared_action", sharedAttempt.body, "POST");
+    sharedAttempt.receipt = result.request;
+    for (let index = 0; result.status === "pending" && index < 10; index++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      result = await readReceipt();
+    }
+    if (result.status === "pending") {
+      status(t("sharedCheck"));
+      return;
+    }
+    sharedAttempt = null;
+    if (result.status === "failed") {
+      if (["approved", "conflict"].includes(result.error)) sharedBase = null;
+      status(result.error === "conflict" ? t("sharedConflict") : result.message, true);
+      return;
+    }
+    sharedBase = result.shared;
+    status(t("sharedSaved"));
+  } catch (error) {
+    if (error.data?.latest) saveError(error);
+    else {
+      if (!sharedAttempt?.receipt && error.data && !["busy", "unavailable"].includes(error.data.error))
+        sharedAttempt = null;
+      status(error.message, true);
+    }
   } finally {
     busy = false;
     saver.resume();
@@ -1111,10 +1458,9 @@ $("load-latest").addEventListener("click", () => {
   saver?.pause();
   persistence();
   publishAttempt = null;
-  undos = [];
   $("conflict-dialog").close();
   render();
-  status(t("ready"));
+  status(current.length ? t("ready") : "");
 });
 $("copy-own").addEventListener("click", async () => {
   try {
@@ -1140,6 +1486,10 @@ $("back-bot").addEventListener("click", async () => {
     render();
     return;
   }
+  if (workspaceDraft) {
+    location.assign(draftParentUrl());
+    return;
+  }
   if (tg?.openTelegramLink) tg.openTelegramLink(state.bot_url);
   else location.href = state.bot_url;
   tg?.close?.();
@@ -1148,14 +1498,19 @@ function labels() {
   for (const [id, key] of Object.entries({
     heading: "heading",
     "catalog-heading": "catalog",
+    "setlist-heading": "setlist",
+    "jump-catalog": "toCatalog",
+    "jump-setlist": "toSetlist",
+    "add-song": "addSong",
     "search-label": "search",
-    "private-note": "private",
     save: "save",
     publish: "publish",
     "back-bot": "back",
-    "add-pause": "addPause",
     "add-pause-bottom": "addPauseBottom",
     older: "older",
+    "editor-options": "editorOptions",
+    "empty-history-title": "older",
+    "empty-history-hint": "emptyHistoryHint",
     newer: "backDraft",
     "history-title": "older",
     "history-close": "close",
@@ -1163,8 +1518,8 @@ function labels() {
     "planned-hint": "plannedHint",
     "planned-close": "close",
     "planned-submit": "songSave",
-    undo: "undo",
     "use-history": "use",
+    "load-shared": "loadShared",
     "load-latest": "loadLatest",
     "copy-own": "copy",
     "conflict-close": "continue",
@@ -1179,15 +1534,47 @@ function labels() {
     "average-submit": "apply",
   }))
     $(id).textContent = t(key);
-  $("undo").setAttribute("aria-label", t("undoLabel"));
+  if (workspaceDraft) $("back-bot").textContent = parentPerformance
+    ? (lang === "ru" ? "К выступлению" : "Back to performance")
+    : pageBackText(workspaceText(lang, "performances"));
+  for (const id of ["back-bot", "newer"]) {
+    const arrow = node("span", "←", "page-back-arrow");
+    arrow.setAttribute("aria-hidden", "true");
+    $(id).prepend(arrow);
+  }
+  $("paste-setlist").textContent = draftPasteLabel(lang);
   $("search").placeholder = t("search");
   document.documentElement.lang = lang;
 }
+function onTelegramBack(navigate) {
+  tg?.BackButton?.show?.();
+  tg?.BackButton?.onClick?.(() => {
+    const dialogs = document.querySelectorAll("dialog[open]");
+    const dialog = dialogs[dialogs.length - 1];
+    if (!dialog) {
+      const menu = document.querySelector(".action-menu[open]");
+      if (menu) { menu.open = false; return; }
+      return navigate();
+    }
+    if (dialog.requestClose) dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+  });
+}
+
 async function boot() {
-  if (!tg?.initData) {
-    status(t("auth"), true);
-    $("save").disabled = true;
+  // Dispatch only. The API checks the signature before trusting the launch target.
+  const launch = new URLSearchParams(tg?.initData ?? "").get("start_param");
+  if (!session && (workspaceParams.has("workspace") || !launch?.startsWith("sl_"))) {
+    await showWorkspace({ api, openSong, authenticated: Boolean(tg?.initData), onBack: onTelegramBack });
     return;
+  }
+  $("editor").hidden = false;
+  if (workspaceDraft) {
+    onTelegramBack(() => {
+      if (pasteView?.back()) return;
+      if (saver) $("back-bot").click();
+      else location.assign(draftParentUrl());
+    });
   }
   try {
     state = await api(session ? "state" : "launch");
@@ -1197,12 +1584,23 @@ async function boot() {
     $("event").textContent = [state.group, state.date, state.title]
       .filter(Boolean)
       .join(" · ");
-    current = withKeys(state.entries);
-    defaultPause = state.default_pause_seconds;
+    showingShared = !!(workspaceDraft && state.shared);
+    const initial = showingShared ? state.shared : state;
+    current = withKeys(initial.entries);
+    defaultPause = initial.default_pause_seconds;
     persistence();
+    if (state.can_set_group_default) {
+      try { sharedBase = await api("draft_shared"); }
+      catch (error) { status(error.message, true); render(); return; }
+    }
     render();
-    status(t("ready"));
+    status(current.length ? t("ready") : "");
   } catch (error) {
+    if (!tg && error.data?.error === "miniapp_auth") {
+      $("editor").hidden = true;
+      await showWorkspace({ api, openSong, authenticated: false });
+      return;
+    }
     status(error.message, true);
     if (error.data?.action_url) {
       $("access-request").hidden = false;
@@ -1219,4 +1617,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && saver && dirty() && !saver.blocked)
     saver.flush().catch(() => {});
 });
+if (workspaceDraft)
+  window.addEventListener("beforeunload", (event) => {
+    if (dirty()) event.preventDefault();
+  });
 boot();

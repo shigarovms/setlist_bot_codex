@@ -31,6 +31,7 @@ from setlist_bot.application.trash import RETENTION, Trash
 from setlist_bot.domain.concerts import (
     button_date,
     compact_duration,
+    concert_label,
     confirmation_date,
     date_label,
     parse_concert,
@@ -45,6 +46,7 @@ from setlist_bot.domain.entities import (
     Confirmation,
     Context,
     Group,
+    MemberBoard,
     Membership,
     Outbox,
     Revision,
@@ -79,7 +81,8 @@ from setlist_bot.domain.rules import (
 from setlist_bot.infrastructure.pdf import PdfDocuments
 from setlist_bot.transport.articles import ArticlePage, catalog_articles
 from setlist_bot.transport.i18n import tr
-from setlist_bot.transport.render import concert_label, render_setlist, song_card
+from setlist_bot.transport.miniapp_links import workspace_button
+from setlist_bot.transport.render import render_setlist, song_card
 
 COMMAND_SEPARATOR = re.compile(r"\t+|" + SPACED_SEPARATOR.pattern)
 
@@ -151,6 +154,7 @@ class Controller:
     ) -> None:
         self.store, self.user, self.chat_id = store, user, chat_id
         self.chat_owner_id: int | None = None
+        self.chat_title = ""
         self.sender_username = ""
         self.bot_username = bot_username
         self.calendar_public_base_url = calendar_public_base_url
@@ -174,6 +178,10 @@ class Controller:
 
     def t(self, key: str, **values: Any) -> str:
         return tr(self.language, key, **values)
+
+    @property
+    def workspace_enabled(self) -> bool:
+        return bool(self.miniapp_public_base_url and self.bot_username)
 
     def _song_card(self, song: Song | dict[str, Any]) -> str:
         return song_card(song, self.language)
@@ -267,6 +275,22 @@ class Controller:
         if command == "group":
             command = "new_band"
         args = args.strip()
+        if command == "start":
+            from setlist_bot.transport.collectives import handle_collective_start
+
+            if collective := await handle_collective_start(self, args):
+                return collective
+        if self.workspace_enabled and message.startswith("/") and not confirmed:
+            from setlist_bot.transport.onboarding import ROUTES, redirect
+
+            if command == "help":
+                return await redirect(self, "help", message="onboarding_help")
+            if command == "start" and not args:
+                if self.private:
+                    return await redirect(self, "home", message="onboarding_welcome")
+                return await self.execute("on_added")
+            if route := ROUTES.get(args if command == "start" else command):
+                return await redirect(self, route)
         if command in ("profile", "pf_go") or command == "start" and args == "profile":
             from setlist_bot.transport.profiles import begin
             from setlist_bot.transport.profiles import handle as profile_handle
@@ -277,6 +301,10 @@ class Controller:
                     [(self.t("profile_button"), f"https://t.me/{self.bot_username}?start=profile")],
                 )
             return await profile_handle(self, args) if command == "pf_go" else await begin(self)
+        if command in ("pt_send", "pt_pre"):
+            from setlist_bot.transport.performance_timing import handle as timing_handle
+
+            return await timing_handle(self, command, UUID(args))
         if command.startswith("tm_"):
             from setlist_bot.transport.team import handle as team_handle
 
@@ -287,6 +315,15 @@ class Controller:
             return await self.execute("my_gigs")
         if command == "start" and args.startswith("gig_"):
             return await self.execute("sf_view " + args.removeprefix("gig_"))
+        if command == "start" and args.startswith("swap_"):
+            require(self.private, "private_only")
+            from setlist_bot.application.staffing import Staffing
+            from setlist_bot.transport.staffing import invitation_view
+
+            invite = await Staffing(self.store, self.user).claim_replacement(
+                UUID(args.removeprefix("swap_"))
+            )
+            return await invitation_view(self, invite.id)
         if command == "start" and args.startswith("performance_"):
             return await self.execute("my_concert " + args.removeprefix("performance_"))
         if command == "start" and args.startswith("draft_"):
@@ -489,6 +526,16 @@ class Controller:
                     session.user_id == self.user.id or self.chat_owner_id == self.user.telegram_id,
                     "chat_owner_only",
                 )
+                if data.get("onboarding"):
+                    from setlist_bot.transport.onboarding import setup
+
+                    require(data["stage"] == "review", "group_creation_expired")
+                    session.command = json.dumps({**data, "stage": "closed", "status": "cancelled"})
+                    response = await setup(self, personal=False, refresh=True)
+                    response.edit_message_ids = (
+                        [self.source_message_id] if self.source_message_id else []
+                    )
+                    return response
                 await self.store.delete(session)
                 return Response(self.t("group_creation_cancelled"))
             await self.groups.check_creation_chat(self.chat_id)
@@ -618,15 +665,16 @@ class Controller:
             )
             return await self._show(context)
         if command == "help":
-            topics = ("start", "events", "catalog", "setlists", "team", "calendar")
-            if args in topics:
+            from setlist_bot.transport.help_texts import HELP_TOPICS
+
+            if args in HELP_TOPICS:
                 return Response(
                     self.t("help_" + args),
                     [(self.t("help_back"), "help")],
                 )
             return Response(
                 self.t("help_intro"),
-                [(self.t("help_title_" + topic), "help " + topic) for topic in topics],
+                [(self.t("help_title_" + topic), "help " + topic) for topic in HELP_TOPICS],
             )
         if command == "start":
             if args in ("groups", "all_my_concerts"):
@@ -784,6 +832,22 @@ class Controller:
                     job.status = "cancelled"
             return Response(self.t("ok"), delete_message_ids=cleanup)
         if command == "new_band":
+            if self.workspace_enabled:
+                if self.private:
+                    return Response(
+                        self.t("onboarding_choose_chat"),
+                        [
+                            (
+                                self.t("connect_band"),
+                                f"https://t.me/{self.bot_username}?startgroup=connect_band",
+                            )
+                        ],
+                    )
+                if await self.store.find(ChatBinding, chat_id=self.chat_id):
+                    return await self.execute("on_added")
+                from setlist_bot.transport.onboarding import setup
+
+                return await setup(self, personal=True)
             require(not self.private, "new_band_private")
             await self.groups.check_creation_chat(self.chat_id)
             if not args:
@@ -985,6 +1049,10 @@ class Controller:
             )
             group = await self.store.get(Group, join_target, lock=True)
             require(group.deleted_at is None, "in_trash")
+            if self.workspace_enabled:
+                from setlist_bot.transport.onboarding import join
+
+                return await join(self, group)
             context.group_id, context.concert_id = join_target, None
             return await self._request_input("join_roles", context)
         require(context.group_id is not None, "select_group")
@@ -1017,7 +1085,38 @@ class Controller:
             )
         if command == "register":
             require(not self.private, "group_only")
-            if not args:
+            if not args or self.workspace_enabled:
+                active_memberships = await self.store.find(
+                    Membership, group_id=group_id, user_id=self.user.id, status="active"
+                )
+                if active_memberships:
+                    group = await self.groups.access(group_id)
+                    roles = await self.groups.permanent_roles(group_id, self.user.id)
+                    buttons = []
+                    if self.miniapp_public_base_url and self.bot_username:
+                        buttons.append(
+                            (
+                                self.t("register_my_roles"),
+                                f"https://t.me/{self.bot_username}?startapp=team_{group.id.hex}",
+                            )
+                        )
+                    return Response(
+                        self.t("register_active", group=group.name)
+                        + "\n"
+                        + (
+                            self.t("register_current_roles", roles=", ".join(roles))
+                            if roles
+                            else self.t("register_no_roles")
+                        ),
+                        buttons=buttons,
+                        context_group=group_id,
+                    )
+                if self.workspace_enabled:
+                    from setlist_bot.transport.onboarding import join
+
+                    group = await self.store.get(Group, group_id)
+                    require(group.deleted_at is None, "in_trash")
+                    return await join(self, group)
                 return await self._request_input("join_roles", context)
             membership = await self.groups.register(group_id, args)
             return Response(
@@ -1286,9 +1385,7 @@ class Controller:
             await self.store.delete(confirmation)
             return await self.execute(data["command"], confirmed=True)
         if command == "group_language":
-            await self.groups.access(group_id, admin=True)
-            require(args in ("ru", "en"), "input")
-            group.language = args
+            await self.groups.set_language(group_id, args)
             if not self.private:
                 self.language = args
             return Response(self.t("ok"))
@@ -1321,7 +1418,22 @@ class Controller:
                     "\n\n".join(self._song_card(s) for s in songs)
                     or self.t("catalog_no_matches" if args else "catalog_empty_state")
                 ),
-                [(self.t("song_open", name=s.title), f"show_song {s.id}") for s in songs],
+                [
+                    (
+                        self.t("song_open", name=s.title),
+                        workspace_button(
+                            self.miniapp_public_base_url,
+                            self.bot_username,
+                            self.language,
+                            "song",
+                            group_id,
+                            s.id,
+                        )[0][1]
+                        if self.workspace_enabled
+                        else f"show_song {s.id}",
+                    )
+                    for s in songs
+                ],
             )
             response.articles = catalog_articles(
                 group.name,
@@ -1330,7 +1442,12 @@ class Controller:
                 self.language,
             )
             memberships = await self.store.find(Membership, group_id=group_id, user_id=self.user.id)
-            if command == "catalog" and memberships and memberships[0].role == "admin":
+            if (
+                command == "catalog"
+                and not self.workspace_enabled
+                and memberships
+                and memberships[0].role == "admin"
+            ):
                 action = f"mi_open {group_id.hex}"
                 label = self.t("music_entry")
                 response.buttons.append((label, action))
@@ -1345,6 +1462,17 @@ class Controller:
                         },
                     ]
                     first.buttons.append((label, action))
+            if command == "catalog":
+                link = workspace_button(
+                    self.miniapp_public_base_url,
+                    self.bot_username,
+                    self.language,
+                    "catalog",
+                    group_id,
+                )
+                response.buttons.extend(link)
+                if response.articles:
+                    response.articles[-1].markup_buttons.extend(link)
             response.context_group = group_id
             response.navigation_slot = "catalog"
             return response
@@ -1359,6 +1487,19 @@ class Controller:
         ):
             values = args.split()
             selected = await self.catalog.song(group_id, UUID(values[0]))
+            if self.workspace_enabled:
+                return Response(
+                    self._song_card(selected),
+                    workspace_button(
+                        self.miniapp_public_base_url,
+                        self.bot_username,
+                        self.language,
+                        "song",
+                        group_id,
+                        selected.id,
+                    ),
+                    navigation_slot="song",
+                )
             context.selected_song_id = selected.id
             if command == "edit_hint":
                 command = "song_edit_menu"
@@ -1566,6 +1707,17 @@ class Controller:
                             f"decide {action} {proposal.id}",
                         )
                     )
+            focus = (proposals[0].id,) if len(proposals) == 1 else ()
+            buttons.extend(
+                workspace_button(
+                    self.miniapp_public_base_url,
+                    self.bot_username,
+                    self.language,
+                    "songs",
+                    group_id,
+                    *focus,
+                )
+            )
             return Response(
                 self.t("context_proposals") + "\n\n" + ("\n\n".join(lines) or self.t("empty")),
                 buttons,
@@ -1716,17 +1868,12 @@ class Controller:
             return await self._show(context, prefer_approved=True)
         if command == "apply_submission":
             require(not self.private, "group_only")
+            await self.groups.access(group_id, admin=True)
             submitted = await self.store.get(Submission, UUID(args))
-            require(submitted.group_id == group_id, "not_found")
-            require(not submitted.applied, "already_done")
+            await self.setlists.pending_proposal(group_id, submitted.concert_id, submitted.id)
             context.concert_id = submitted.concert_id
-            _, context.observed_version, approved = await self.setlists.read(
+            _, context.observed_version, _ = await self.setlists.read(
                 group_id, submitted.concert_id
-            )
-            require(not approved, "approved")
-            expected_shared = submitted.snapshot.get("shared_version")
-            require(
-                expected_shared is None or expected_shared == context.observed_version, "conflict"
             )
             response = await self.execute(f"apply {submitted.id}")
             if self.source_message_id is not None:
@@ -1749,9 +1896,21 @@ class Controller:
             return response
         if command == "view_submission":
             submission = await self.store.get(Submission, UUID(args))
-            require(submission.group_id == group_id, "not_found")
+            require(
+                submission.group_id == group_id and not submission.pending_delivery, "not_found"
+            )
             context.concert_id = submission.concert_id
             await self._show(context)
+            can_apply = (
+                not self.private
+                and not (submission.applied or submission.declined)
+                and any(
+                    member.role == "admin"
+                    for member in await self.store.find(
+                        Membership, group_id=group_id, user_id=self.user.id, status="active"
+                    )
+                )
+            )
             response = Response(
                 render_setlist(
                     submission.snapshot,
@@ -1759,11 +1918,7 @@ class Controller:
                     self.language,
                     0,
                 ),
-                (
-                    [(self.t("submission_apply"), f"apply {submission.id}")]
-                    if not self.private
-                    else []
-                ),
+                ([(self.t("submission_apply"), f"apply {submission.id}")] if can_apply else []),
                 monospace=True,
             )
             return await self._style_setlist(
@@ -2567,6 +2722,16 @@ class Controller:
         from setlist_bot.application.member_boards import queue_member_board
 
         await queue_member_board(self.store, group.id, ensure=True)
+        if self.workspace_enabled:
+            from setlist_bot.transport.onboarding import band_card
+
+            if self.source_message_id is None:
+                return Response("", deferred=True)
+            (board,) = await self.store.find(MemberBoard, group_id=group.id)
+            board.message_ids = [self.source_message_id]
+            response = band_card(group, self.miniapp_public_base_url, self.bot_username)
+            response.edit_message_ids = board.message_ids
+            return response
         from setlist_bot.transport.music_search import methods
         from setlist_bot.transport.staffing import action
 
@@ -3058,6 +3223,23 @@ class Controller:
                     (self.t("back_concerts"), f"slmenu {key} concerts"),
                 ]
             )
+            if not data["personal"] and self.miniapp_public_base_url and self.bot_username:
+                revision_id = None
+                if data["approved"]:
+                    revision_id = (
+                        await self.setlists.load(group_id, concert_id)
+                    ).approved_revision_id
+                buttons.extend(
+                    workspace_button(
+                        self.miniapp_public_base_url,
+                        self.bot_username,
+                        self.language,
+                        "approved" if revision_id else "event",
+                        group_id,
+                        concert_id,
+                        *((revision_id,) if revision_id else ()),
+                    )
+                )
             return buttons
         variants = [
             revision
@@ -3159,6 +3341,12 @@ class Controller:
                 self.t("request_accepted" if values[1] == "yes" else "request_rejected")
             )
             if data["private_chat"]:
+                if values[1] == "yes" and data.get("card_id") is None:
+                    from setlist_bot.application.message_refresh import queue_card_refreshes
+
+                    await queue_card_refreshes(
+                        self.store, UUID(data["group_id"]), UUID(data["concert_id"])
+                    )
                 response.deliveries.append(
                     (
                         data["source_chat_id"],
@@ -3222,13 +3410,23 @@ class Controller:
             if values[1] in ("font", "size", "align"):
                 require(len(values) == 3, "input")
                 config[values[1]] = int(values[2]) if values[1] == "size" else values[2]
+                if values[1] == "size":
+                    config.pop("pages", None)
                 self.user.export_settings = settings(config)
             buttons = [
                 (
                     self.t("export_font", value=FONTS[config["font"]]),
                     f"slformat {identifier.hex} fonts",
                 ),
-                (self.t("export_size", value=config["size"]), f"slformat {identifier.hex} sizes"),
+                (
+                    self.t(
+                        "export_auto_pages" if config["pages"] == "auto" else "export_pages",
+                        value=config["pages"],
+                    )
+                    if "pages" in config
+                    else self.t("export_size", value=config["size"]),
+                    f"slformat {identifier.hex} sizes",
+                ),
                 (
                     self.t("export_align", value=self.t("align_" + config["align"])),
                     f"slformat {identifier.hex} alignment",
@@ -3340,41 +3538,14 @@ class Controller:
         )[0]
         if membership.role != "admin":
             require(values[1] != "return", "admin_only")
-            request, admin, created = await self.menus.request(row, data, operation)
+            from setlist_bot.transport.shared_requests import queue_admin_request
+
+            request, _, created = await self.menus.request(row, data, operation)
             if created:
+                await queue_admin_request(self.store, self.user, request)
                 group = await self.store.get(Group, UUID(data["group_id"]))
                 concert = await self.store.get(Concert, UUID(data["concert_id"]))
-                name = await self.groups.name(UUID(data["group_id"]))
-                header = tr(
-                    admin.language,
-                    "request_admin",
-                    name=name,
-                    group=group.name,
-                    action=tr(
-                        admin.language,
-                        "request_approve" if operation == "approve" else "request_edit",
-                    ),
-                )
-                self.store.add(
-                    Outbox(
-                        group_id=group.id,
-                        concert_id=concert.id,
-                        chat_id=admin.telegram_id,
-                        text=header
-                        + "\n\n"
-                        + render_setlist(
-                            data["snapshot"],
-                            concert,
-                            admin.language,
-                            data["version"],
-                            approved=data["approved"],
-                        ),
-                        buttons=[
-                            [tr(admin.language, "request_yes"), f"slreq {request.id.hex} yes"],
-                            [tr(admin.language, "request_no"), f"slreq {request.id.hex} no"],
-                        ],
-                    )
-                )
+                name = await self.groups.name(group.id)
                 if not self.private:
                     self.store.add(
                         Outbox(

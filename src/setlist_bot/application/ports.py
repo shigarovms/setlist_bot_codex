@@ -3,7 +3,7 @@ from types import TracebackType
 from typing import Any, Protocol
 from uuid import UUID
 
-from setlist_bot.domain.entities import Concert, Confirmation, Entity, Group
+from setlist_bot.domain.entities import Concert, Confirmation, Entity, GigInvitation, Group
 
 
 class Store(Protocol):
@@ -21,6 +21,8 @@ class Store(Protocol):
 
     async def find[T: Entity](self, kind: type[T], **filters: Any) -> list[T]: ...
 
+    async def exists[T: Entity](self, kind: type[T], **filters: Any) -> bool: ...
+
     async def concert_cards(self, group_id: UUID, concert_id: UUID) -> list[Confirmation]: ...
 
     async def publication_delivery(
@@ -28,6 +30,12 @@ class Store(Protocol):
     ) -> str: ...
 
     async def visible_concert_ids(self, user_id: UUID, group_id: UUID) -> set[UUID]: ...
+
+    async def roster_invitations(self, group_id: UUID, concert_id: UUID) -> list[GigInvitation]: ...
+
+    async def personal_invitations(
+        self, user_id: UUID, invitation_id: UUID | None = None
+    ) -> list[GigInvitation]: ...
 
     async def concerts_for_user(
         self,
@@ -38,6 +46,7 @@ class Store(Protocol):
         limit: int,
         past: bool = False,
         admin_only: bool = False,
+        group_id: UUID | None = None,
     ) -> list[tuple[Concert, Group]]: ...
 
     async def expired[T: Entity](self, kind: type[T], field: str, before: datetime) -> list[T]: ...

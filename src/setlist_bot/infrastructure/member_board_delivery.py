@@ -1,4 +1,6 @@
-"""Telegram delivery of the public roster; private profile fields never leave the service."""
+"""Refresh the shared entry point in Telegram."""
+
+import os
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError
@@ -9,6 +11,7 @@ from setlist_bot.domain.entities import (
     MemberBoard,
     Membership,
     Outbox,
+    RuntimeStatus,
     StaffContact,
     StaffRole,
     User,
@@ -17,6 +20,7 @@ from setlist_bot.domain.entities import (
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.transport.controller import Response
 from setlist_bot.transport.i18n import tr
+from setlist_bot.transport.onboarding import band_card
 from setlist_bot.transport.telegram import send_response
 
 
@@ -35,6 +39,12 @@ async def deliver_members(bot: Bot, uow: PostgresUnitOfWork, event: Outbox) -> b
     ):
         event.sent, event.discarded_at = True, now()
         return False
+    base_url = os.environ.get("MINIAPP_PUBLIC_BASE_URL", "")
+    if base_url:
+        runtime = await uow.store.find(RuntimeStatus, component="bot")
+        username = runtime[0].details.get("bot_username", "") if runtime else ""
+        if username:
+            return await finish_board(bot, event, board, band_card(group, base_url, username))
     members = await uow.store.find(Membership, group_id=group.id, status="active")
     users = {u.id: u for u in await uow.store.get_many(User, {m.user_id for m in members})}
     roles = {r.id: r.name for r in await uow.store.find(StaffRole, group_id=group.id)}
@@ -59,6 +69,10 @@ async def deliver_members(bot: Bot, uow: PostgresUnitOfWork, event: Outbox) -> b
         "\n".join(lines),
         [(tr(group.language, "join_button", name=group.name), f"join_band {group.id.hex}")],
     )
+    return await finish_board(bot, event, board, response)
+
+
+async def finish_board(bot: Bot, event: Outbox, board: MemberBoard, response: Response) -> bool:
     response.edit_message_ids = board.message_ids
     try:
         messages = await send_response(bot, board.chat_id, response)

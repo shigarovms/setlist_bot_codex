@@ -3,7 +3,7 @@
 TEXTS = {
     "ru": {
         "admin_user_unknown": "Пользователь не найден. Попросите его открыть бота и отправить /start, затем подтвердите его участие в коллективе.",
-        "admin_user_ambiguous": "Ник неоднозначен. Используйте Telegram ID выбранного человека.",
+        "admin_user_ambiguous": "Ник неоднозначен. Попросите исполнителя открыть бота и отправить /start.",
         "welcome": "1. Загрузите репертуар. /new_band — зарегистрируйте коллектив, бот найдет песни в интернете, вы подтвердите добавление. Участникам — /register.\n\n2. Запланируйте выступление одной строкой через /concerts. Подключите расписание к Apple или Google — /calendar.\n\n3. Соберите сет-лист с нуля или на основе прошлого: песни, паузы, расчёт времени и PDF для печати после утверждения.\n\n📅 /concerts — все выступления\n❓ /help · Поддержка — /support",
         "connect_band": "🎸 Подключить коллектив",
         "added_welcome": "🎵 Помогу вашему коллективу собирать сет-листы, считать время выступления и готовить PDF для печати.\n\nНачнём с регистрации коллектива: отправьте /new_band или нажмите кнопку ниже.\nНачать регистрацию может любой участник. Если вы не владелец чата, он подтвердит подключение и назначит вас администратором коллектива.\n\nКак всё устроено — /start · Помощь — /help",
@@ -31,6 +31,7 @@ TEXTS = {
         "admin_result_no": "Владелец коллектива «{group}» отклонил запрос прав администратора.",
         "transfer_button": "Перенести в другой чат",
         "transfer_intro": "Перенести коллектив «{name}» в другой чат? Песни, выступления, варианты, черновики и права сохранятся. Старый чат отвяжется только после согласия владельца нового чата.",
+        "transfer_choose_chat": "Выбрать новый чат",
         "transfer_code": "Добавьте бота в новый чат и отправьте туда эту одноразовую команду от своего аккаунта:\n\n/chat_transfer {token}\n\nДействует 30 минут. Затем владелец нового чата должен подтвердить привязку. Владельцем коллектива останетесь вы.",
         "transfer_review": "Привязать коллектив «{name}» к этому чату вместо прежнего? Все данные и права сохранятся. Владельцем коллектива останется {owner}. Подтвердить может только владелец этого Telegram-чата.",
         "transfer_yes": "✅ Привязать коллектив",
@@ -46,7 +47,7 @@ TEXTS = {
     },
     "en": {
         "admin_user_unknown": "User not found. Ask them to send /start to the bot, then approve their group membership.",
-        "admin_user_ambiguous": "Ambiguous username. Use the person's Telegram ID.",
+        "admin_user_ambiguous": "Ambiguous username. Ask the performer to open the bot and send /start.",
         "welcome": "1. Load your repertoire. Register your band with /new_band. The bot finds songs online; you confirm what to add. Members join with /register.\n\n2. Plan a performance in one line through /concerts. Connect your schedule to Apple or Google with /calendar.\n\n3. Build a setlist from scratch or adapt a previous one: songs, pauses, calculated duration and a printable PDF after approval.\n\n📅 /concerts — all performances\n❓ /help · Support — /support",
         "connect_band": "🎸 Connect your band",
         "added_welcome": "🎵 I help bands build setlists, calculate playing time and prepare printable PDFs.\n\nRegister your band with /new_band or press the button below.\nAny chat member can start. If you are not the chat owner, the owner will confirm registration and appoint you as a band administrator.\n\nGetting started — /start · Help — /help",
@@ -74,6 +75,7 @@ TEXTS = {
         "admin_result_no": "The owner of “{group}” declined your administrator request.",
         "transfer_button": "Move to another chat",
         "transfer_intro": "Move “{name}” to another chat? Songs, performances, variants, drafts and permissions stay intact. The old chat is detached only after the new chat owner confirms.",
+        "transfer_choose_chat": "Choose the new chat",
         "transfer_code": "Add the bot to the new chat and send this single-use command from your own account:\n\n/chat_transfer {token}\n\nValid for 30 minutes. The new chat owner must then confirm. You remain the group owner.",
         "transfer_review": "Bind “{name}” to this chat instead of its previous chat? Data and permissions remain unchanged. {owner} remains the group owner. Only this Telegram chat's owner can confirm.",
         "transfer_yes": "✅ Bind group",

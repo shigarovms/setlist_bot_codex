@@ -29,6 +29,8 @@ from aiogram.types import (
     BotCommandScopeChatMember,
     BotCommandScopeDefault,
     BotCommandScopeUnion,
+    MenuButtonWebApp,
+    WebAppInfo,
 )
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -46,7 +48,7 @@ DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "catalog": ("Репертуар", "Repertoire"),
     "profile": ("Мой профиль", "My profile"),
     "help": ("Помощь", "Help"),
-    "register": ("Подать заявку в коллектив", "Apply to join the band"),
+    "register": ("Вступить или посмотреть свои роли", "Join the band or see your roles"),
     "new_band": ("Подключить коллектив", "Connect a band"),
     "add_new_songs": ("Добавить песни", "Add songs"),
     "concert": ("Создать выступление", "Create a performance"),
@@ -74,11 +76,13 @@ GLOBAL_SCOPES: tuple[tuple[BotCommandScopeUnion, Menu], ...] = (
 )
 
 
-def menu_commands(menu: Menu, language: str) -> list[BotCommand]:
+def menu_commands(menu: Menu, language: str, *, workspace: bool = False) -> list[BotCommand]:
     descriptions = 1 if language == "en" else 0
+    names = MENUS[menu]
+    if workspace:
+        names = ("help", "support") if menu in ("private", "default") else ("help",)
     return [
-        BotCommand(command=name, description=DESCRIPTIONS[name][descriptions])
-        for name in MENUS[menu]
+        BotCommand(command=name, description=DESCRIPTIONS[name][descriptions]) for name in names
     ]
 
 
@@ -186,6 +190,23 @@ async def _request[T](request: Callable[[], Awaitable[T]]) -> T:
     raise AssertionError("unreachable")
 
 
+async def synchronize_miniapp_button(bot: Bot, public_base_url: str) -> None:
+    if not public_base_url:
+        return
+    desired = MenuButtonWebApp(
+        text="Открыть miniApp",
+        web_app=WebAppInfo(url=f"{public_base_url}/miniapp/?workspace=1"),
+    )
+    current = await _request(bot.get_chat_menu_button)
+    if current.model_dump() == desired.model_dump():
+        return
+    if not await _request(partial(bot.set_chat_menu_button, menu_button=desired)):
+        raise CommandSyncError("Telegram did not confirm the Mini App menu button")
+    current = await _request(bot.get_chat_menu_button)
+    if current.model_dump() != desired.model_dump():
+        raise CommandSyncError("Telegram Mini App menu button verification failed")
+
+
 class _ScopedRequests:
     """RU: Переход группы в супергруппу не отменяет запуск бота.
 
@@ -278,9 +299,10 @@ async def synchronize_commands(
     targets: CommandTargets,
     *,
     on_chat_migrated: Callable[[int, int], Awaitable[None]] | None = None,
+    workspace: bool = False,
 ) -> CommandSyncReport:
     desired = {
-        (scope_key(scope), language): menu_commands(menu, language)
+        (scope_key(scope), language): menu_commands(menu, language, workspace=workspace)
         for scope, menu in GLOBAL_SCOPES
         for language in ("", "ru", "en")
     }

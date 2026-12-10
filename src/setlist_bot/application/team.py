@@ -12,7 +12,6 @@ from setlist_bot.domain.entities import (
     Membership,
     Outbox,
     StaffContact,
-    StaffRole,
     User,
     now,
 )
@@ -37,12 +36,7 @@ class Team:
         )
         if not rows:
             self.store.add(member)
-        contacts = await self.store.find(
-            StaffContact, group_id=group_id, user_id=target, permanent=True
-        )
-        current = {
-            r.name for r in await self.store.get_many(StaffRole, {c.role_id for c in contacts})
-        }
+        current = set(await self.groups.permanent_roles(group_id, target))
         names = [name for name in names if name not in current]
         if not names:
             return member
@@ -70,8 +64,8 @@ class Team:
         record_activity(self.store, self.user, "team_invited", member.id)
         return member
 
-    async def validate(self, member: Membership) -> Group:
-        group = await self.store.get(Group, member.group_id, lock=True)
+    async def validate(self, member: Membership, *, lock: bool = True) -> Group:
+        group = await self.store.get(Group, member.group_id, lock=lock)
         data = member.invitation
         require(data is not None, "input_expired")
         assert data is not None
@@ -149,6 +143,16 @@ class Team:
             member.status = "pending" if member.requested_roles else "left"
         await self.notice(member, "team_withdrawn")
         return member
+
+    async def retry(self, identifier: UUID, expected: int) -> Membership:
+        member = await self.store.get(Membership, identifier)
+        await self.groups.access(member.group_id, admin=True)
+        member = await self.store.get(Membership, identifier, lock=True)
+        require(member.version == expected and member.invitation is not None, "input_expired")
+        assert member.invitation is not None
+        roles = member.invitation["roles"]
+        member.invitation = None
+        return await self.invite(member.group_id, member.user_id, roles)
 
     async def check_remove(self, member: Membership) -> Group:
         group = await self.groups.access(member.group_id, admin=member.user_id != self.user.id)

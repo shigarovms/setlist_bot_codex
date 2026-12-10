@@ -161,6 +161,7 @@ table(
     col("admins_only_suggestions", Boolean, server_default="false"),
     col("owner_id", Uuid, ForeignKey("users.id"), nullable=True),
     col("reminders_enabled", Boolean, server_default="true"),
+    col("timing_coordinator_id", Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
     col("name", String(200)),
     col("language", String(2)),
     col("default_pause_seconds", Integer),
@@ -268,6 +269,9 @@ table(
     col("city", String(200), server_default=""),
     col("extra_info", Text, server_default=""),
     col("lineup_name", String(100), server_default=""),
+    col("lineup_optional", Boolean, server_default=text("false")),
+    col("timing", JSONB, server_default=text("'{}'::jsonb")),
+    col("template_source_id", Uuid, nullable=True),
     col("lineup_version", Integer, server_default="0"),
     col("metadata_version", Integer, server_default="0"),
     CheckConstraint(
@@ -380,6 +384,10 @@ table(
     col("author_id", Uuid, ForeignKey("users.id")),
     col("snapshot", JSONB),
     col("applied", Boolean),
+    col("declined", Boolean, server_default="false"),
+    col("published_at", DateTime(timezone=True), nullable=True),
+    col("pending_delivery", Boolean, server_default="false"),
+    CheckConstraint("NOT (applied AND declined)", name="single_decision"),
     ForeignKeyConstraint(["group_id", "concert_id"], ["concerts.group_id", "concerts.id"]),
 )
 table(
@@ -714,6 +722,9 @@ table(
     col("concert_id", Uuid),
     col("source_id", Uuid),
     col("target_id", Uuid, ForeignKey("gig_invitations.id", ondelete="SET NULL"), nullable=True),
+    col("candidate_ref", String(32), server_default=""),
+    col("candidate_link_by", Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
+    col("candidate_link_token", Uuid, nullable=True, unique=True),
     col("status", String(12)),
     col("version", Integer),
     col("expires_at", DateTime(timezone=True)),
@@ -817,6 +828,10 @@ class PostgresStore:
             query = query.where(getattr(kind, key) == value)
         return list((await self.session.scalars(query)).all())
 
+    async def exists[T: e.Entity](self, kind: type[T], **filters: Any) -> bool:
+        query = select(kind).where(*(getattr(kind, key) == value for key, value in filters.items()))
+        return bool(await self.session.scalar(select(query.exists())))
+
     async def visible_concert_ids(self, user_id: UUID, group_id: UUID) -> set[UUID]:
         concerts = metadata.tables["concerts"]
         return set(
@@ -831,6 +846,38 @@ class PostgresStore:
             ).all()
         )
 
+    async def roster_invitations(self, group_id: UUID, concert_id: UUID) -> list[e.GigInvitation]:
+        return await self._invitation_projection(group_id=group_id, concert_id=concert_id)
+
+    async def personal_invitations(
+        self, user_id: UUID, invitation_id: UUID | None = None
+    ) -> list[e.GigInvitation]:
+        if invitation_id is not None:
+            return await self._invitation_projection(user_id=user_id, id=invitation_id)
+        return await self._invitation_projection(user_id=user_id)
+
+    async def _invitation_projection(self, **filters: UUID) -> list[e.GigInvitation]:
+        invites = metadata.tables["gig_invitations"]
+        columns = (
+            "id",
+            "group_id",
+            "concert_id",
+            "slot_id",
+            "user_id",
+            "date",
+            "concert_epoch",
+            "expires_at",
+            "status",
+            "version",
+            "replacement_id",
+            "created_at",
+        )
+        query = select(*(invites.c[column] for column in columns)).where(
+            *(invites.c[key] == value for key, value in filters.items())
+        )
+        rows = (await self.session.execute(query)).mappings()
+        return [e.GigInvitation(**row) for row in rows]
+
     async def concerts_for_user(
         self,
         user_id: UUID,
@@ -840,6 +887,7 @@ class PostgresStore:
         limit: int,
         past: bool = False,
         admin_only: bool = False,
+        group_id: UUID | None = None,
     ) -> list[tuple[e.Concert, e.Group]]:
         concerts, groups = (metadata.tables[name] for name in ("concerts", "groups"))
         upcoming = concerts.c.date >= current
@@ -861,6 +909,8 @@ class PostgresStore:
             .offset(offset)
             .limit(limit)
         )
+        if group_id is not None:
+            query = query.where(concerts.c.group_id == group_id)
         return [(row[0], row[1]) for row in (await self.session.execute(query)).all()]
 
     async def concert_cards(self, group_id: UUID, concert_id: UUID) -> list[e.Confirmation]:

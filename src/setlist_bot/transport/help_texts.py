@@ -1,5 +1,7 @@
 """Help topics in the same languages as the command menus."""
 
+HELP_TOPICS = ("start", "events", "catalog", "setlists", "team", "calendar")
+
 HELP_TEXTS = {
     "ru": {
         "help_intro": (
@@ -18,7 +20,8 @@ HELP_TEXTS = {
             "Начать может любой участник. Владелец Telegram-чата подтверждает подключение.\n"
             "Для вступления отправьте /register и укажите роли. Заявку одобрит администратор "
             "коллектива. Принятие приглашения в постоянную команду даёт то же членство "
-            "с указанными ролями, без повторного /register.\n"
+            "с указанными ролями. Участнику /register показывает назначенные роли и даёт "
+            "кнопку «Мои роли» для запроса новых.\n"
             "В личке /groups открывает ваши коллективы, /profile — профиль.\n"
             "Язык интерфейса — /language ru, язык коллектива — /group_language ru.\n"
             "Владелец может перенести коллектив в другой чат из /groups.\n\n"
@@ -52,6 +55,8 @@ HELP_TEXTS = {
             "В редакторе перетаскивайте песни, добавляйте паузы и открывайте историю.\n"
             "В личке правки сохраняются в вашем черновике. «Предложить группе» или /publish "
             "публикует вариант в общем чате для согласования.\n"
+            "Предложение участника также попадёт во «Входящие запросы» Mini App. "
+            "Применить предложение может администратор коллектива.\n"
             "Совместимые команды — /add Комета, /suggestion, /remove 2, /move 2  3, /pause 30. "
             "Для /add и /suggestion вводите по одной песне или паузе на строку.\n"
             "Средняя пауза для новых списков — /group_pause 5 (администратор). "
@@ -100,7 +105,8 @@ HELP_TEXTS = {
             "Any member can start registration. The Telegram chat owner confirms it.\n"
             "Send /register and enter your roles to join. A band administrator approves the "
             "request. Accepting a permanent team invitation grants the same membership "
-            "with the listed roles; no second /register is needed.\n"
+            "with the listed roles. For existing members, /register shows assigned roles "
+            "and opens My roles to request more.\n"
             "In private chat, /groups opens your bands and /profile opens your profile.\n"
             "Set your language with /language en or the band language with /group_language en.\n"
             "The band owner can move to another chat from /groups.\n\n"
@@ -135,6 +141,8 @@ HELP_TEXTS = {
             "Drag songs, add pauses and browse history in the editor.\n"
             "Private edits stay in your draft. Suggest to the band or use /publish to post your "
             "variant for discussion.\n"
+            "Member proposals also appear in Incoming requests in the Mini App. "
+            "Only a band administrator can apply a proposal.\n"
             "Compatible commands include /add Comet, /suggestion, /remove 2, /move 2  3 and /pause "
             "30. "
             "For /add and /suggestion, enter one song or pause per line.\n"
@@ -167,3 +175,89 @@ HELP_TEXTS = {
         ),
     },
 }
+
+WORKSPACE_HELP = {
+    "ru": {
+        "start": (
+            "Откройте «Мои коллективы». Если вас пригласили, откройте приглашение. "
+            "Чтобы подать заявку, нажмите «Вступить в коллектив» в сообщении бота "
+            "в чате коллектива. Чтобы подключить новый коллектив, выберите чат через "
+            "«Подключить коллектив». Его владелец подтверждает подключение."
+        ),
+        "events": (
+            "Выберите коллектив и откройте предстоящие или прошедшие выступления. "
+            "Администратор может создать выступление, изменить его параметры и настроить "
+            "напоминания в «Настройках коллектива»."
+        ),
+        "catalog": (
+            "Откройте «Репертуар» в коллективе. Ищите песни по названию и алиасам, нажмите "
+            "название, чтобы открыть карточку. Администратор может импортировать таблицу, "
+            "архивировать песни и рассматривать предложения участников."
+        ),
+        "setlists": (
+            "Откройте карточку выступления, чтобы увидеть общий сет-лист и его историю. "
+            "Личный черновик открывается отдельно. Его можно предложить коллективу. "
+            "PDF доступен из утверждённого сет-листа."
+        ),
+        "team": (
+            "Роли и права доступны в «Постоянной команде» коллектива. Приглашения в команду "
+            "и приглашения на выступления находятся в отдельных разделах. В «Моём расписании» "
+            "можно ответить на приглашение и запросить подмену."
+        ),
+        "calendar": (
+            "В «Моём расписании» нажмите «Подключить календарь». Выберите расписание "
+            "и добавьте выданную ссылку в Apple Calendar или Google Calendar. "
+            "Ссылку можно заменить или отключить."
+        ),
+    },
+    "en": {
+        "start": (
+            "Open My bands. If you have an invitation, open it there. To apply, choose "
+            "Join the band in the bot’s message in the band chat. To connect a new band, "
+            "choose Connect a band and select a chat. Its owner confirms the connection."
+        ),
+        "events": (
+            "Choose a band and view upcoming or past performances. Admins can create a "
+            "performance, edit its details and configure reminders in Band settings."
+        ),
+        "catalog": (
+            "Open Repertoire for your band. Search by title or alias and select a song "
+            "to open its details. Admins can import a table, archive songs and review suggestions."
+        ),
+        "setlists": (
+            "Open a performance to see the shared setlist and its history. You can open "
+            "your private draft separately and suggest it to the band. Download PDFs "
+            "from an approved setlist."
+        ),
+        "team": (
+            "Find band roles and permissions in Permanent team. Team and performance "
+            "invitations appear in separate sections. In My schedule you can "
+            "respond to invitations and request a substitute."
+        ),
+        "calendar": (
+            "In My schedule, choose Connect a calendar. Choose a schedule and add "
+            "its link to Apple Calendar or Google Calendar. You can replace or disable the link."
+        ),
+    },
+}
+
+
+def workspace_help(language: str) -> list[dict[str, str]]:
+    commands = {
+        "ru": {
+            "start": "/help — справка, /support — поддержка в личном чате.",
+            "catalog": "/catalog — таблица песен в чате коллектива.",
+        },
+        "en": {
+            "start": "/help — help, /support — support in a private chat.",
+            "catalog": "/catalog — song table in the band chat.",
+        },
+    }[language]
+    return [
+        {
+            "title": HELP_TEXTS[language]["help_title_" + topic],
+            "text": WORKSPACE_HELP[language][topic],
+            "commands": commands.get(topic, ""),
+        }
+        for topic in HELP_TOPICS
+    ]

@@ -140,6 +140,7 @@ class Processor:
         private: bool,
         chat_admin: bool = False,
         chat_owner_id: int | None = None,
+        chat_title: str = "",
         display_name: str = "",
         sender_username: str | None = None,
         reply_message_id: int | None = None,
@@ -207,6 +208,7 @@ class Processor:
                 setlist_legacy_input_enabled=self.setlist_legacy_input_enabled,
             )
             controller.chat_owner_id = chat_owner_id
+            controller.chat_title = chat_title
             controller.sender_username = sender_username or ""
             controller.source_message_id = message_id if is_callback else None
             response: Response | None
@@ -757,7 +759,9 @@ class Processor:
                 if sessions:
                     session = sessions[0]
                     data = json.loads(session.command)
-                    if data.get("kind") == "create_group" and data.get("stage") == "name":
+                    if data.get("kind") == "onboard_entry" or (
+                        data.get("kind") == "create_group" and data.get("stage") == "name"
+                    ):
                         data["prompt_id"] = messages[-1].message_id
                         session.command = json.dumps(data, ensure_ascii=False)
             if response.selection_id is not None:
@@ -844,7 +848,7 @@ async def keyboards(
                         )
                         if web_apps and data in web_apps
                         else InlineKeyboardButton(text=label[:100], url=data)
-                        if data.startswith("https://t.me/")
+                        if data.startswith(("https://t.me/", "tg://user?id="))
                         else InlineKeyboardButton(text=label[:100], callback_data=data)
                     )
                     for label, data in buttons[i : i + columns]
@@ -908,6 +912,12 @@ async def send_response(bot: Bot, chat_id: int, response: Response) -> list[Mess
                 response.edit_message_ids[index] if index < len(response.edit_message_ids) else None
             )
             markup = batches[0] if batches else None
+            if page.markup_buttons:
+                page_markup = await anext(keyboards(page.markup_buttons))
+                markup = InlineKeyboardMarkup(
+                    inline_keyboard=(markup.inline_keyboard if markup else [])
+                    + page_markup.inline_keyboard
+                )
             article = InputRichMessage.model_validate(
                 {"blocks": page.blocks, "skip_entity_detection": True}
             )
@@ -954,7 +964,10 @@ async def send_response(bot: Bot, chat_id: int, response: Response) -> list[Mess
                         chat_id,
                         Response(
                             page.text,
-                            page.buttons + (response.buttons if response.articles_keyboard else []),
+                            page.buttons
+                            + (response.buttons if response.articles_keyboard else [])
+                            + page.markup_buttons,
+                            web_apps=response.web_apps,
                             edit_message_ids=[identifier] if identifier is not None else [],
                         ),
                     )
@@ -1170,19 +1183,21 @@ def make_router(processor: Processor, username: str, *, diagnostics: bool = Fals
             "kicked",
         ) or event.new_chat_member.status not in ("member", "administrator"):
             return
-        response = await processor.process(
-            event_update.update_id,
-            event.from_user.id,
-            event.chat.id,
-            "on_added",
-            private=False,
-            is_callback=True,
-            display_name=event.from_user.full_name,
-            sender_username=event.from_user.username or "",
-        )
-        if response:
-            messages = await send_response(bot, event.chat.id, response)
-            await processor.remember_response(event.chat.id, response, messages)
+        async with delivery_lock(event.chat.id):
+            response = await processor.process(
+                event_update.update_id,
+                event.from_user.id,
+                event.chat.id,
+                "on_added",
+                private=False,
+                is_callback=True,
+                chat_title=event.chat.title or "",
+                display_name=event.from_user.full_name,
+                sender_username=event.from_user.username or "",
+            )
+            if response:
+                messages = await send_response(bot, event.chat.id, response)
+                await processor.remember_response(event.chat.id, response, messages)
 
     @router.message(F.migrate_to_chat_id)
     async def migrate_chat(message: Message) -> None:
@@ -1259,6 +1274,7 @@ def make_router(processor: Processor, username: str, *, diagnostics: bool = Fals
                 private=private,
                 chat_admin=chat_admin,
                 chat_owner_id=chat_owner_id,
+                chat_title=message.chat.title or "",
                 display_name=message.from_user.full_name,
                 sender_username=message.from_user.username or "",
                 reply_message_id=reply_id,

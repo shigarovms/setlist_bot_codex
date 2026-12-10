@@ -20,19 +20,28 @@ from urllib.request import urlopen
 
 ROOT = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_miniapp"
-SCHEMA = "e52b8f139a60"
+SCHEMA = "f674ef62bc3f"
 READ_TABLES = (
     "users",
     "professional_roles",
     "groups",
     "memberships",
+    "staff_roles",
+    "staff_contacts",
+    "lineup_templates",
+    "gig_slots",
+    "staff_replacements",
     "concerts",
     "setlists",
     "blocks",
     "items",
     "revisions",
+    "export_snapshots",
+    "export_files",
     "songs",
     "song_aliases",
+    "catalog_proposals",
+    "music_searches",
     "personal_drafts",
     "confirmations",
     "alembic_version",
@@ -55,10 +64,13 @@ def grants():
         f"GRANT SELECT ON {','.join(READ_TABLES)} TO {ROLE};\n"
         "GRANT SELECT(id,user_id,concert_id,group_id,status,date,concert_epoch,expires_at) "
         f"ON gig_invitations TO {ROLE};\n"
+        "GRANT SELECT(slot_id,version,replacement_id,created_at) "
+        f"ON gig_invitations TO {ROLE};\n"
         f"GRANT UPDATE(id) ON groups,memberships TO {ROLE};\n"
         f"GRANT UPDATE(default_pause_seconds) ON groups TO {ROLE};\n"
         f"GRANT INSERT,UPDATE(content,version) ON personal_drafts TO {ROLE};\n"
         f"GRANT INSERT,UPDATE(command,expires_at) ON confirmations TO {ROLE};\n"
+        f"GRANT INSERT ON users TO {ROLE};\n"
         f"GRANT INSERT,SELECT,UPDATE(snapshot) ON submissions TO {ROLE};\n"
         f"GRANT INSERT ON outbox TO {ROLE};\n"
         "GRANT SELECT(id,chat_id,group_id,concert_id,sent,delivered_at,discarded_at) "
@@ -180,6 +192,7 @@ def main():
     # RU: Это только ключ проверки initData, не токен доступа к Bot API.
     # EN: The public process cannot call Telegram with this derived validation key.
     key = base64.urlsafe_b64encode(hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest())
+    login_secret = previous.get("MINIAPP_BROWSER_LOGIN_SECRET")
     private_write(
         path,
         (
@@ -187,6 +200,7 @@ def main():
             "MINIAPP_EXPECTED_BOT_ID=1110437563\nMINIAPP_ENVIRONMENT=sandbox\n"
             "MINIAPP_BOT_USERNAME=botToPract696_bot\n"
             f"MINIAPP_PUBLIC_BASE_URL={origin}\nMINIAPP_AUTH_KEY={key.decode()}\n"
+            + (f"MINIAPP_BROWSER_LOGIN_SECRET={login_secret}\n" if login_secret else "")
         ),
     )
     create = (

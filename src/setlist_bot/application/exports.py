@@ -10,12 +10,14 @@ from unidecode import unidecode
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
 from setlist_bot.application.setlists import Setlists
+from setlist_bot.application.workspace_gigs import WorkspaceGigs
 from setlist_bot.domain.concerts import date_label
 from setlist_bot.domain.entities import (
     ChatBinding,
     Concert,
     ExportFile,
     ExportSnapshot,
+    Group,
     Song,
     User,
     now,
@@ -27,18 +29,49 @@ Audience = Literal["musicians", "lights"]
 LAYOUT_VERSION = 5
 
 
+def export_audiences(audience: str) -> tuple[Audience, ...]:
+    require(audience in ("musicians", "lights", "all"), "input")
+    if audience == "all":
+        return ("musicians", "lights")
+    return ("musicians",) if audience == "musicians" else ("lights",)
+
+
 class PdfRenderer(Protocol):
     def render(
         self, payload: dict[str, Any], audience: Audience, language: str, transliterate: bool
     ) -> bytes: ...
 
 
+class PdfPreviewer(Protocol):
+    def preview(
+        self, payload: dict[str, Any], audiences: tuple[Audience, ...], language: str
+    ) -> dict[str, Any]: ...
+
+
 class Exports:
-    def __init__(self, store: Store, user: User, chat_id: int, *, bot_username: str = "") -> None:
+    def __init__(
+        self,
+        store: Store,
+        user: User,
+        chat_id: int,
+        *,
+        bot_username: str = "",
+        invitation_id: UUID | None = None,
+    ) -> None:
         self.store, self.user, self.chat_id = store, user, chat_id
         self.bot_username = bot_username
+        self.invitation_id = invitation_id
 
-    async def _lighting_snapshot(self, group_id: UUID, snapshot: dict[str, Any]) -> dict[str, Any]:
+    async def event(self, group_id: UUID, concert_id: UUID) -> tuple[Group, Concert]:
+        if self.invitation_id is not None:
+            scope = await WorkspaceGigs(self.store, self.user).confirmed(self.invitation_id)
+            require(scope.group.id == group_id and scope.event.id == concert_id, "forbidden")
+            return scope.group, scope.event
+        group = await Groups(self.store, self.user).access(group_id)
+        await Setlists(self.store, self.user).load(group_id, concert_id)
+        return group, await self.store.get(Concert, concert_id)
+
+    async def lighting_snapshot(self, group_id: UUID, snapshot: dict[str, Any]) -> dict[str, Any]:
         result = flat_content(snapshot)
         identifiers = {
             UUID(item["song_id"])
@@ -74,11 +107,12 @@ class Exports:
         approved: bool,
         private: bool,
         back: str,
+        reuse: bool = False,
+        appearance: dict[str, Any] | None = None,
     ) -> ExportSnapshot:
         require(approved, "export_approved_only")
-        group = await Groups(self.store, self.user).access(group_id)
-        await Setlists(self.store, self.user).load(group_id, concert_id)
-        concert = await self.store.get(Concert, concert_id)
+        require(self.invitation_id is None or private, "forbidden")
+        group, concert = await self.event(group_id, concert_id)
         require(any(block["items"] for block in snapshot["blocks"]), "export_empty")
         export = ExportSnapshot(
             group_id=group_id,
@@ -95,18 +129,35 @@ class Exports:
                 "city": concert.city,
                 "extra_info": concert.extra_info,
                 "performance_duration_seconds": concert.performance_duration_seconds,
-                "settings": settings(self.user.export_settings),
+                "settings": settings(
+                    self.user.export_settings if appearance is None else appearance
+                ),
                 "layout_version": LAYOUT_VERSION,
                 "bot_username": self.bot_username,
                 "concert_title": concert.title,
                 "version": version,
                 "approved": approved,
                 "snapshot": deepcopy(snapshot),
-                "lighting_snapshot": await self._lighting_snapshot(group_id, snapshot),
+                "lighting_snapshot": await self.lighting_snapshot(group_id, snapshot),
                 "back": back,
                 "language": group.language,
+                **({"invitation_id": str(self.invitation_id)} if self.invitation_id else {}),
             },
         )
+        if reuse:
+            matches = await self.store.find(
+                ExportSnapshot,
+                group_id=group_id,
+                concert_id=concert_id,
+                chat_id=self.chat_id,
+                owner_id=export.owner_id,
+                group_epoch=export.group_epoch,
+                concert_epoch=export.concert_epoch,
+                payload=export.payload,
+            )
+            for match in matches:
+                if match.expires_at > now():
+                    return match
         self.store.add(export)
         return export
 
@@ -120,7 +171,7 @@ class Exports:
         Reuse an equivalent snapshot when possible; never mutate printed PDF bytes.
         """
         config = settings(self.user.export_settings)
-        lighting = await self._lighting_snapshot(source.group_id, source.payload["snapshot"])
+        lighting = await self.lighting_snapshot(source.group_id, source.payload["snapshot"])
         current_concert = await self.store.get(Concert, source.concert_id)
         if (
             source.payload.get("settings") == config
@@ -173,9 +224,12 @@ class Exports:
         require(export.owner_id is None or export.owner_id == self.user.id, "not_found")
         require(export.expires_at > now(), "export_expired")
         require(export.payload.get("approved") is True, "export_approved_only")
-        group = await Groups(self.store, self.user).access(export.group_id)
-        await Setlists(self.store, self.user).load(export.group_id, export.concert_id)
-        concert = await self.store.get(Concert, export.concert_id)
+        require(
+            export.payload.get("invitation_id")
+            == (str(self.invitation_id) if self.invitation_id else None),
+            "not_found",
+        )
+        group, concert = await self.event(export.group_id, export.concert_id)
         require(
             export.group_epoch == group.lifecycle_version
             and export.concert_epoch == concert.lifecycle_version,
@@ -193,22 +247,21 @@ class Exports:
         language: str,
         transliterate: bool,
         renderer: PdfRenderer,
+        *,
+        refresh_appearance: bool = True,
     ) -> list[tuple[str, bytes]]:
         require(audience in ("musicians", "lights", "all") and language in ("ru", "en"), "input")
         # RU: Один выбор языка управляет также алфавитом, включая старые кнопки.
         # EN: Normalize before cache lookup; preserve immutable previously generated files.
         transliterate = language == "en"
-        export = await self.configured(await self.load(export_id))
+        export = await self.load(export_id)
+        if refresh_appearance:
+            export = await self.configured(export)
         from setlist_bot.application.ux import milestone
 
         milestone("pdf_requested", export.concert_id, {"group_id": str(export.group_id)})
         result = []
-        targets: tuple[Audience, ...] = (
-            ("musicians", "lights")
-            if audience == "all"
-            else ("musicians" if audience == "musicians" else "lights",)
-        )
-        for target in targets:
+        for target in export_audiences(audience):
             existing = await self.store.find(
                 ExportFile,
                 export_id=export.id,

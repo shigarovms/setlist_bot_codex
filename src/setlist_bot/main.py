@@ -1,11 +1,13 @@
 import argparse
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
 from datetime import datetime, time, timedelta
 from functools import partial
+from typing import cast
 from uuid import UUID
 
 from aiogram import Bot, Dispatcher
@@ -18,6 +20,8 @@ from setlist_bot.application.chat_cleanup import message_ids as known_message_id
 from setlist_bot.application.chat_migration import migrate_binding
 from setlist_bot.application.setlist_menus import REQUEST, SetlistMenus
 from setlist_bot.application.trash import TrashCleanup
+from setlist_bot.application.workspace_schedule import CalendarRuntime
+from setlist_bot.application.workspace_timing import TIMING_KIND, schedule_timing
 from setlist_bot.config import Settings
 from setlist_bot.domain.entities import (
     ChatBinding,
@@ -41,7 +45,11 @@ from setlist_bot.infrastructure.database import PostgresUnitOfWork, metadata
 from setlist_bot.infrastructure.music_worker import search_worker
 from setlist_bot.infrastructure.runtime import BotInstance, check_schema, identity_details
 from setlist_bot.infrastructure.telemetry import Monitor, PollingStatusHandler
-from setlist_bot.transport.commands import collect_command_targets, synchronize_commands
+from setlist_bot.transport.commands import (
+    collect_command_targets,
+    synchronize_commands,
+    synchronize_miniapp_button,
+)
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.i18n import tr
 from setlist_bot.transport.session import VerifiedSession
@@ -116,7 +124,9 @@ async def deliver_card_refresh(bot: Bot, uow: PostgresUnitOfWork, event: Outbox)
     event.last_error, event.next_attempt_at = "", None
 
 
-async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
+async def deliver_one_outbox(
+    bot: Bot, engine: AsyncEngine, *, calendar: CalendarRuntime | None = None
+) -> bool:
     event_id = None
     try:
         async with PostgresUnitOfWork(engine) as uow:
@@ -140,6 +150,11 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
             if pending is None:
                 return False
             event_id = pending.id
+            catalog_preflight = None
+            if pending.support_kind == "catalog":
+                from setlist_bot.infrastructure.miniapp_catalog_delivery import lock_catalog_people
+
+                catalog_preflight = await lock_catalog_people(uow.store, pending)
             group = (
                 await uow.store.get(Group, pending.group_id, lock=True)
                 if pending.group_id
@@ -148,6 +163,10 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
             event = await uow.store.get(Outbox, pending.id, lock=True)
             if event.sent:
                 return False
+            if event.support_kind == "onboarding":
+                from setlist_bot.infrastructure.onboarding_delivery import deliver_onboarding
+
+                return await deliver_onboarding(bot, uow, event)
             if event.support_kind in ("team", "team_note"):
                 from setlist_bot.infrastructure.team_delivery import deliver_team
 
@@ -159,11 +178,29 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
             if event.support_kind == "catalog":
                 from setlist_bot.infrastructure.miniapp_catalog_delivery import deliver_catalog
 
-                return await deliver_catalog(uow, event)
+                return await deliver_catalog(
+                    uow,
+                    event,
+                    people_locked=True,
+                    preflight=catalog_preflight,
+                    calendar=calendar,
+                    bot=bot,
+                )
+            if event.support_kind == TIMING_KIND:
+                from setlist_bot.infrastructure.timing_delivery import deliver_timing
+
+                return await deliver_timing(
+                    bot, uow, event, group, os.environ.get("MINIAPP_PUBLIC_BASE_URL", "")
+                )
             if event.support_kind == "staffing":
                 from setlist_bot.infrastructure.staffing_delivery import deliver_staffing
 
-                return await deliver_staffing(bot, uow, event)
+                return await deliver_staffing(
+                    bot,
+                    uow,
+                    event,
+                    miniapp_public_base_url=os.environ.get("MINIAPP_PUBLIC_BASE_URL", ""),
+                )
             if event.support_kind == "music":
                 from setlist_bot.infrastructure.workflow_delivery import deliver_music
 
@@ -212,6 +249,9 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
                     return False
             request = None
             request_data = None
+            if event.support_kind == "sl_result" and (group is None or event.concert_id is None):
+                event.sent, event.discarded_at = True, now()
+                return False
             if group is not None:
                 bindings = await uow.store.find(
                     ChatBinding, group_id=group.id, chat_id=event.chat_id
@@ -219,6 +259,15 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
                 concert = (
                     await uow.store.get(Concert, event.concert_id) if event.concert_id else None
                 )
+                private_decision = event.support_kind == "sl_result"
+                if private_decision:
+                    from setlist_bot.transport.shared_requests import can_deliver_private_decision
+
+                    if concert is None or not await can_deliver_private_decision(
+                        uow.store, event, group, concert
+                    ):
+                        event.sent, event.discarded_at = True, now()
+                        return False
                 if event.chat_id > 0 and event.buttons and event.buttons[0][1].startswith("slreq "):
                     requests = await uow.store.find(
                         Confirmation, id=UUID(event.buttons[0][1].split()[1])
@@ -269,7 +318,7 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
                             return False
                 if (
                     group.deleted_at is not None
-                    or (not bindings and request is None)
+                    or (not bindings and request is None and not private_decision)
                     or (concert and concert.deleted_at is not None)
                 ):
                     event.sent = True
@@ -299,6 +348,35 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
                             proposal=True,
                             prefix=event.text[: event.monospace_offset],
                         )
+                base_url = os.environ.get("MINIAPP_PUBLIC_BASE_URL", "")
+                if group is not None and event.concert_id and base_url:
+                    from setlist_bot.transport.miniapp_links import workspace_button
+
+                    section = None
+                    target = None
+                    language = group.language
+                    if request is not None:
+                        section, target = "request", request.id
+                        language = (await uow.store.get(User, request.user_id)).language
+                    elif event.payload.get("setlist_snapshot"):
+                        for _, callback in event.buttons:
+                            if callback.startswith("apply_submission "):
+                                section, target = "variant", UUID(callback.split()[1])
+                                break
+                    if section and target:
+                        runtime = await uow.store.find(RuntimeStatus, component="bot")
+                        username = runtime[0].details.get("bot_username", "") if runtime else ""
+                        response.buttons.extend(
+                            workspace_button(
+                                base_url,
+                                username,
+                                language,
+                                section,
+                                group.id,
+                                event.concert_id,
+                                target,
+                            )
+                        )
                 sent_messages = await send_response(bot, event.chat_id, response)
                 event.delivered_at = now()
                 event.last_error = ""
@@ -312,6 +390,8 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
                     if button[1].startswith("apply_submission ") and sent_messages:
                         submission_id = UUID(button[1].split()[1])
                         submission = await uow.store.get(Submission, submission_id)
+                        submission.pending_delivery = False
+                        submission.published_at = event.delivered_at
                         uow.store.add(
                             Confirmation(
                                 user_id=submission.author_id,
@@ -403,10 +483,16 @@ async def deliver_one_outbox(bot: Bot, engine: AsyncEngine) -> bool:
         raise
 
 
-async def deliver_outbox(bot: Bot, engine: AsyncEngine, monitor: Monitor | None = None) -> None:
+async def deliver_outbox(
+    bot: Bot,
+    engine: AsyncEngine,
+    monitor: Monitor | None = None,
+    *,
+    calendar: CalendarRuntime | None = None,
+) -> None:
     while True:
         try:
-            delivered = await deliver_one_outbox(bot, engine)
+            delivered = await deliver_one_outbox(bot, engine, calendar=calendar)
             if monitor:
                 monitor.set("outbox", "running", success=delivered)
         except Exception as exc:
@@ -436,6 +522,30 @@ async def cleanup_trash(engine: AsyncEngine, bot: Bot, monitor: Monitor | None =
                 monitor.set("cleanup", "retrying", error=type(exc).__name__)
             logger.warning("Trash cleanup failed (%s); will retry", type(exc).__name__)
         await asyncio.sleep(60)
+
+
+async def timing_reminders(engine: AsyncEngine) -> None:
+    while True:
+        try:
+            instant = now()
+            # The evening in different time zones can fall on adjacent UTC dates.
+            dates = [instant.date() + timedelta(days=offset) for offset in range(-1, 3)]
+            concerts = metadata.tables["concerts"]
+            async with engine.connect() as connection:
+                result = await connection.execute(
+                    select(concerts.c.group_id, concerts.c.id).where(
+                        concerts.c.date.in_(dates), concerts.c.deleted_at.is_(None)
+                    )
+                )
+                candidates = result.all()
+            for group_id, concert_id in candidates:
+                async with PostgresUnitOfWork(engine) as uow:
+                    await schedule_timing(
+                        uow.store, cast(UUID, group_id), cast(UUID, concert_id), instant
+                    )
+        except Exception as exc:
+            logger.warning("Timing scheduling failed (%s); will retry", type(exc).__name__)
+        await asyncio.sleep(30)
 
 
 async def daily_reminders(engine: AsyncEngine, monitor: Monitor | None = None) -> None:
@@ -508,8 +618,12 @@ async def run(*, check: bool = False, sync_only: bool = False) -> None:
                         legacy_languages=settings.bot_command_legacy_languages,
                     )
                     report = await synchronize_commands(
-                        bot, targets, on_chat_migrated=partial(migrate_binding, engine)
+                        bot,
+                        targets,
+                        on_chat_migrated=partial(migrate_binding, engine),
+                        workspace=bool(settings.miniapp_public_base_url and me.username),
                     )
+                    await synchronize_miniapp_button(bot, settings.miniapp_public_base_url)
                 except Exception as exc:
                     logger.error("Command menu synchronization failed (%s)", type(exc).__name__)
                     if not sync_only:
@@ -551,10 +665,18 @@ async def run(*, check: bool = False, sync_only: bool = False) -> None:
                         diagnostics=settings.telegram_diagnostics,
                     )
                 )
+                calendar = CalendarRuntime(
+                    settings.calendar_public_base_url,
+                    settings.calendar_link_key.get_secret_value()
+                    if settings.calendar_link_key
+                    else "",
+                    hmac.digest(b"WebAppData", bot.token.encode(), "sha256"),
+                )
                 workers = [
-                    asyncio.create_task(deliver_outbox(bot, engine, monitor)),
+                    asyncio.create_task(deliver_outbox(bot, engine, monitor, calendar=calendar)),
                     asyncio.create_task(cleanup_trash(engine, bot, monitor)),
                     asyncio.create_task(daily_reminders(engine, monitor)),
+                    asyncio.create_task(timing_reminders(engine)),
                     asyncio.create_task(monitor.persist(engine)),
                     asyncio.create_task(search_worker(engine, monitor)),
                     asyncio.create_task(analytics.run(engine, monitor)),

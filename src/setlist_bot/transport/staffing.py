@@ -29,6 +29,7 @@ from setlist_bot.domain.entities import (
 )
 from setlist_bot.domain.rules import AppError, normalize, require
 from setlist_bot.domain.staff_input import role_person
+from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.render import render_setlist
 from setlist_bot.transport.response_context import staffing_context
@@ -270,12 +271,15 @@ async def contacts_view(c: Controller, group_id: UUID, page: int = 0) -> Respons
             if contact.preference == "preferred"
             else "staff_normal"
         )
+        caption = person_caption(person, registered=True, fallback="—")
         buttons.append(
             (
-                f"{role.name} · {person.display_name or person.telegram_id} · {c.t(label)}",
+                f"{role.name} · {caption} · {c.t(label)}",
                 action(c, "contact", contact_id=str(contact.id)),
             )
         )
+        if profile := fallback_profile(person):
+            buttons.append((str(person.telegram_id), profile))
     if page:
         buttons.append(("◀", action(c, "contacts", group_id=str(group_id), page=page - 1)))
     if (page + 1) * 15 < len(rows):
@@ -339,7 +343,7 @@ async def invitation_view(
                 )
     text = (
         f"{group.name} · {button_date(event.date)}\n{event.title} · {event.city}\n"
-        f"{role.name} · {person.display_name or person.telegram_id}\n{c.t(status_key)}"
+        f"{role.name} · {person_caption(person, registered=True, fallback='—')}\n{c.t(status_key)}"
     )
     if event.extra_info:
         text += "\n\n" + event.extra_info
@@ -451,11 +455,15 @@ async def invitation_view(
                 )
             )
         buttons.append((c.t("staff_open_lineup"), f"sf_lineup {event.id.hex}"))
+    replacement_id = row.replacement_id
     if admin_notice:
         # RU: В служебных уведомлениях нет личных кнопок участника и экспорта.
         # EN: Keep notification actions contextual, even when actor and invitee coincide.
         buttons = [(c.t("staff_open_lineup"), f"sf_lineup {event.id.hex}")]
         for request in await c.store.find(StaffReplacement, source_id=row.id, status="pending"):
+            replacement_id = request.id
+            if request.candidate_ref:
+                text += "\n" + c.t("staff_proposed_candidate", name=f"@{request.candidate_ref}")
             buttons.insert(
                 0,
                 (
@@ -473,7 +481,33 @@ async def invitation_view(
                     action(c, "swap", invitation_id=str(row.id), version=row.version),
                 ),
             )
-    return Response(text, buttons)
+    if not admin_notice and (profile := fallback_profile(person)):
+        buttons.append((str(person.telegram_id), profile))
+    response = Response(text, buttons)
+    if admin_notice and c.private and c.miniapp_public_base_url:
+        key = "miniapp_admin_roster"
+        focus = f"replacement-{replacement_id}" if replacement_id else f"role-{row.slot_id}"
+        label = "staff_swap_in_app" if replacement_id else "staff_roster_in_app"
+        response.buttons.append((c.t(label), key))
+        response.web_apps[key] = (
+            c.miniapp_public_base_url.rstrip("/")
+            + f"/miniapp/?workspace=1&band={group.id}&view=lineup&performance={event.id}"
+            f"&focus={focus}&focus_slot={row.slot_id}"
+        )
+    if (
+        own
+        and not admin_notice
+        and c.private
+        and c.miniapp_public_base_url
+        and row.status in OPEN | {"confirmed"}
+    ):
+        key = "miniapp_gig"
+        response.buttons.append((c.t("staff_open_in_app"), key))
+        response.web_apps[key] = (
+            c.miniapp_public_base_url.rstrip("/")
+            + f"/miniapp/?workspace=1&view=my-gigs&invitation={row.id}"
+        )
+    return response
 
 
 async def busy_input(c: Controller, value: str) -> Response:
@@ -705,7 +739,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
             from setlist_bot.infrastructure.pdf import PdfDocuments
 
             if command == "sf_pdf_l":
-                snapshot = await Exports(c.store, c.user, c.chat_id)._lighting_snapshot(
+                snapshot = await Exports(c.store, c.user, c.chat_id).lighting_snapshot(
                     group.id, snapshot
                 )
             payload = {
@@ -830,10 +864,14 @@ async def handle(c: Controller, command: str, args: str) -> Response:
             )
             buttons.append(
                 (
-                    (person.display_name or str(person.telegram_id))[:64] + " · " + c.t(status),
+                    (person_caption(person, registered=True, fallback="—"))[:64]
+                    + " · "
+                    + c.t(status),
                     f"sf_view {row.id.hex}",
                 )
             )
+            if profile := fallback_profile(person):
+                buttons.append((str(person.telegram_id), profile))
         for delta, symbol in ((-1, "◀"), (1, "▶")):
             if page + delta >= 0 and (delta < 0 or (page + 1) * 15 < len(invites)):
                 buttons.append(
@@ -899,8 +937,9 @@ async def handle(c: Controller, command: str, args: str) -> Response:
             busy, tentative = conflicts[person.id]
             busy_any |= busy > 0
             role = roles[slot.role_id]
+            caption = person_caption(person, registered=True, fallback="—")
             lines.append(
-                f"{role.name[:32]} · {(person.display_name or str(person.telegram_id))[:24]} · "
+                f"{role.name[:32]} · {caption[:24]} · "
                 + c.t(
                     "staff_conflicts"
                     if busy
@@ -954,7 +993,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
 
         profile = "\n\n" + summary(c, person.profile) if person.profile else ""
         return Response(
-            (person.display_name or str(person.telegram_id))
+            (person_caption(person, registered=True, fallback="—"))
             + "\n"
             + c.t("staff_experience", count=row.worked_count)
             + profile,
@@ -1051,7 +1090,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
             )
             buttons.append(
                 (
-                    f"{person.display_name or person.telegram_id} · {label}",
+                    f"{person_caption(person, registered=True, fallback='—')} · {label}",
                     action(
                         c,
                         "invite",
@@ -1062,6 +1101,8 @@ async def handle(c: Controller, command: str, args: str) -> Response:
                     ),
                 )
             )
+            if profile := fallback_profile(person):
+                buttons.append((str(person.telegram_id), profile))
         for delta, symbol in ((-1, "◀"), (1, "▶")):
             if page + delta >= 0 and (delta < 0 or (page + 1) * 15 < len(rows)):
                 buttons.append(

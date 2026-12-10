@@ -20,7 +20,7 @@ async def invitation(c: Controller, member: Membership) -> Response:
     require(c.private and member.user_id == c.user.id, "forbidden")
     group = await Team(c.store, c.user).validate(member)
     assert member.invitation is not None
-    return Response(
+    response = Response(
         c.t(
             "team_roles_invitation" if member.status == "active" else "team_invitation",
             group=group.name,
@@ -34,6 +34,14 @@ async def invitation(c: Controller, member: Membership) -> Response:
             (c.t("team_decline"), f"tm_no {member.id.hex} {member.version}"),
         ],
     )
+    if c.miniapp_public_base_url:
+        key = "miniapp_team_invitation"
+        response.buttons.append((c.t("miniapp_team_invitation"), key))
+        response.web_apps[key] = (
+            c.miniapp_public_base_url.rstrip("/")
+            + f"/miniapp/?workspace=1&view=team-inbox&focus=team-{member.id}"
+        )
+    return response
 
 
 async def members(c: Controller, group_id: UUID, page: int = 0) -> Response:
@@ -53,16 +61,15 @@ async def members(c: Controller, group_id: UUID, page: int = 0) -> Response:
     roles = {r.id: r.name for r in await c.store.find(StaffRole, group_id=group_id)}
     contacts = await c.store.find(StaffContact, group_id=group_id, permanent=True)
     from setlist_bot.domain.entities import User
+    from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 
     people = {u.id: u for u in await c.store.get_many(User, {m.user_id for m in rows})}
     lines, buttons = [group.name, "", c.t("permanent_title")], []
     for i, member in enumerate(sorted(rows, key=lambda m: (m.user_id != group.owner_id, m.id))):
         person = people[member.user_id]
-        name = (
-            person.profile.get("name")
-            or member.musical_role
-            or person.display_name
-            or str(person.telegram_id)
+        nickname = member.musical_role if member.musical_role != str(person.telegram_id) else ""
+        name = nickname or person_caption(
+            person, registered=member.status == "active", fallback="—"
         )
         names = [roles[r.role_id] for r in contacts if r.user_id == member.user_id]
         right = "owner" if member.user_id == group.owner_id else member.role
@@ -76,6 +83,8 @@ async def members(c: Controller, group_id: UUID, page: int = 0) -> Response:
             lines.append(c.t("team_pending") + ": " + ", ".join(member.requested_roles))
         if not page * 10 <= i < (page + 1) * 10:
             continue
+        if url := fallback_profile(person):
+            buttons.append((str(person.telegram_id), url))
         for contact in contacts:
             if contact.user_id == member.user_id:
                 from setlist_bot.transport.staffing import action
@@ -200,11 +209,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
     if command == "tm_cancel":
         await service.cancel(member.id, version)
     elif command == "tm_retry":
-        require(member.invitation is not None, "input_expired")
-        assert member.invitation is not None
-        roles = member.invitation["roles"]
-        member.invitation = None
-        await service.invite(group.id, member.user_id, roles)
+        await service.retry(member.id, version)
     elif command in ("tm_approve", "tm_reject"):
         await c.groups.decide_member(group.id, member.id, command == "tm_approve", version)
     elif command == "tm_rights":

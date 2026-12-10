@@ -1,6 +1,6 @@
 """RU: Табличный каталог Telegram. EN: Pure, bounded Article rendering without API calls."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from setlist_bot.domain.display import entry_labels, pause_title
@@ -15,6 +15,7 @@ class ArticlePage:
     blocks: list[dict[str, Any]]
     text: str
     buttons: list[tuple[str, str]]
+    markup_buttons: list[tuple[str, str]] = field(default_factory=list)
 
 
 def setlist_articles(heading: str, snapshot: dict[str, Any], language: str) -> list[ArticlePage]:
@@ -117,6 +118,15 @@ def catalog_articles(
             [
                 {
                     "text": {
+                        "type": "url",
+                        "text": value,
+                        "url": page_buttons[row - 1][1],
+                    }
+                    if row
+                    and column == 0
+                    and row <= len(page_buttons)
+                    and page_buttons[row - 1][1].startswith("https://t.me/")
+                    else {
                         "type": "button",
                         "button": {
                             "text": value,

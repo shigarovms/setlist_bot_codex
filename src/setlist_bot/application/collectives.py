@@ -66,7 +66,19 @@ class Collectives:
             self.store.add(
                 Membership(group_id=group.id, user_id=initiator.id, role="admin", status="active")
             )
-        await self.store.delete(session)
+        if data.get("onboarding"):
+            if entry_id := data.get("entry"):
+                for entry in await self.store.find(
+                    Confirmation, id=UUID(entry_id), chat_id=self.chat_id
+                ):
+                    source = json.loads(entry.command)
+                    source.pop("prompt_id", None)
+                    entry.command = json.dumps(source)
+            session.command = json.dumps(
+                {**data, "stage": "closed", "status": "completed", "band": str(group.id)}
+            )
+        else:
+            await self.store.delete(session)
         return group
 
     async def role_request(self, group_id: UUID) -> tuple[Confirmation, bool]:

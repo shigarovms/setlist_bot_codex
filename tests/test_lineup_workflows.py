@@ -95,6 +95,7 @@ async def test_invite_is_due_immediately_and_cancel_after_delivery_notifies(engi
             await Staffing(uow.store, world.admin).remove_slot(slot, 1)
         assert await deliver_one_outbox(bot, engine)
     assert len(session.sent) == 2 and "Участие отменено" in session.sent[-1].text
+    assert "31 декабря 2026 · Новый год\nВаша роль — Гитара" in session.sent[-1].text
 
 
 async def test_repeated_reminders_do_not_duplicate_messages(engine, world):
