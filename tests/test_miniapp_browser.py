@@ -25,15 +25,20 @@ from setlist_bot.miniapp.app import create_app
 
 
 async def browser_tab(client, port, process):
-    for _ in range(200):
+    for _ in range(400):
         if process.poll() is not None:
             break
         try:
             async with client.get(f"http://127.0.0.1:{port}/json/list") as response:
                 pages = await response.json()
-            for page in pages:
-                if page["type"] == "page" and page["url"] == "about:blank":
-                    return page["webSocketDebuggerUrl"]
+            tabs = [
+                page
+                for page in pages
+                if page["type"] == "page" and page.get("webSocketDebuggerUrl")
+            ]
+            if tabs:
+                page = next((tab for tab in tabs if tab["url"] == "about:blank"), tabs[0])
+                return page["webSocketDebuggerUrl"]
         except (aiohttp.ClientError, ValueError):
             pass
         await asyncio.sleep(0.05)
@@ -519,6 +524,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             "--headless",
             "--no-sandbox",
             "--disable-dev-shm-usage",
+            "--disable-gpu",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",

@@ -992,8 +992,9 @@ pre {
   font-size: .8125rem;
 }
 .timing-table th:nth-child(-n + 2) { white-space: nowrap; }
-.timing-edit-table th:last-child { white-space: nowrap; }
-.timing-swipe-hint { display: inline-block; margin-inline-start: 3px; font-size: .6875rem; font-weight: 400; }
+.timing-event-heading { display: flex; align-items: baseline; gap: 3px; }
+.timing-event-heading > span { flex: none; white-space: nowrap; }
+.timing-swipe-hint { min-inline-size: 0; font-size: .6875rem; font-weight: 400; }
 .timing-table :is(th, td) {
   padding: 6px 4px;
   border-bottom: 1px solid var(--line);
@@ -1009,9 +1010,6 @@ pre {
   .timing-edit-table :is(th, td) { padding-inline: 2px; }
   .timing-edit-table th { font-size: .6875rem; }
   .timing-swipe-hint { font-size: .625rem; letter-spacing: -.15px; }
-}
-@media (max-width: 350px) {
-  .timing-swipe-hint { transform: scaleX(.83); transform-origin: left center; }
 }
 .timing-table .timing-event-row td:nth-child(-n + 2) {
   font-variant-numeric: tabular-nums;

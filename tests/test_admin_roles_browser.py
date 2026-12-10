@@ -32,6 +32,7 @@ async def test_role_editor_can_save_in_chromium(engine, tmp_path):
                 "--headless",
                 "--no-sandbox",
                 "--disable-dev-shm-usage",
+                "--disable-gpu",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-background-networking",

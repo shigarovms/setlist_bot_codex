@@ -37,11 +37,15 @@ jobs:
           node-version: "24"
       - run: node tests/miniapp-model.test.mjs
       - run: node tests/miniapp-persistence.test.mjs
-      - name: Select Chrome for browser tests
+      - name: Install a reproducible Chrome Headless Shell for browser tests
         run: |
-          chrome=$(command -v google-chrome)
+          chrome_version=140.0.7339.82
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://storage.googleapis.com/chrome-for-testing-public/${chrome_version}/linux64/chrome-headless-shell-linux64.zip" \
+            --output "$RUNNER_TEMP/chrome-headless-shell.zip"
+          unzip -q "$RUNNER_TEMP/chrome-headless-shell.zip" -d "$RUNNER_TEMP"
           mkdir -p "$RUNNER_TEMP/browser-bin"
-          ln -s "$chrome" "$RUNNER_TEMP/browser-bin/chromium"
+          ln -s "$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" "$RUNNER_TEMP/browser-bin/chromium"
           echo "$RUNNER_TEMP/browser-bin" >> "$GITHUB_PATH"
       - run: uv run pytest -q tests/test_admin_roles_browser.py tests/test_miniapp_browser.py
       - run: uv run pytest -q --ignore=tests/test_admin_roles_browser.py --ignore=tests/test_miniapp_browser.py
