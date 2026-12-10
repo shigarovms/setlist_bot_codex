@@ -113,7 +113,11 @@ function timingTable(t, editable = false) {
   const table = element("table", "", { class: editable ? "timing-table timing-edit-table" : "timing-table" });
   const headings = table.createTHead().insertRow();
   for (const key of ["start", "end", "event"]) headings.append(element("th", t[key], { scope: "col" }));
-  if (editable) headings.lastElementChild.append(element("em", t.swipeHint, { class: "timing-swipe-hint" }));
+  if (editable) {
+    const caption = element("span", "", { class: "timing-event-heading" });
+    caption.append(element("span", t.event), element("em", t.swipeHint, { class: "timing-swipe-hint" }));
+    headings.lastElementChild.replaceChildren(caption);
+  }
   return table;
 }
 

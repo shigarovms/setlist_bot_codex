@@ -713,8 +713,7 @@ $("search").addEventListener("input", () => {
 });
 let pointerInProgress = false,
   searchPointer = false,
-  searchClick = false,
-  searchInset = 0;
+  searchClick = false;
 function settleSearchLayout() {
   requestAnimationFrame(() => {
     // RU: Не меняем размеры страницы посреди тапа или перетаскивания.
@@ -737,7 +736,6 @@ $("search").addEventListener("focus", () => {
   // RU: Новый вход в поиск начинает новый запрос; редактирование текущего не очищаем.
   // EN: Clear only on re-entry, never on input, autosave or cursor movement.
   $("search").value = "";
-  searchInset = 0;
   catalogPage = 0;
   renderCatalog();
   document.body.classList.add("search-active");
@@ -848,9 +846,8 @@ function alignFocusedField() {
     const songs = document.querySelectorAll("#setlist .entry:not(.pause)");
     const firstVisible = songs[Math.max(0, songs.length - 2)] ?? $("setlist-heading");
     const gap = field.getBoundingClientRect().top - firstVisible.getBoundingClientRect().top;
-    const room = Math.max(0, visibleHeight - safeTop - field.offsetHeight - 68);
-    searchInset = Math.max(searchInset, gap);
-    target += Math.min(searchInset, room);
+    const room = Math.max(0, visibleHeight - safeTop - field.offsetHeight - 56);
+    target += Math.min(gap, room);
   }
   if (dialog) {
     const heading = dialog.querySelector(".sheet-heading");
