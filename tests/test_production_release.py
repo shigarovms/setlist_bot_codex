@@ -147,6 +147,6 @@ def test_existing_public_writers_stop_before_final_backup_and_keep_their_overrid
         "staff_replacements TO setlist_miniapp; "
         "GRANT SELECT(id,user_id,concert_id,group_id,status,date,concert_epoch,expires_at,"
         "slot_id,version,replacement_id,created_at) "
-        "ON gig_invitations TO setlist_miniapp;"
+        "ON gig_invitations TO setlist_miniapp; GRANT INSERT ON users TO setlist_miniapp;"
     )
     assert final_dump < grant < next(i for i, args in enumerate(operations) if "up" in args)
