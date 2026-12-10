@@ -734,6 +734,8 @@ body.search-active #catalog::after {
 body.search-active { overflow-anchor: none; }
 @media (max-width: 799px) {
   body.search-active #add-pause-bottom { margin-block: 4px; padding-block: 5px; }
+  /* Keep the last songs and the first search result in view above the keyboard. */
+  body.search-keyboard #add-pause-bottom,
   body.search-keyboard #catalog .section-heading { display: none; }
 }
 .drop-before {

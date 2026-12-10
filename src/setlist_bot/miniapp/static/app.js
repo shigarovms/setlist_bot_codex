@@ -841,12 +841,13 @@ function alignFocusedField() {
   if (!editable || zoomed || (!mobile && field !== $("search"))) return;
 
   const safeTop = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+  const fieldBounds = field.getBoundingClientRect();
   let target = visibleTop + safeTop + 12;
   if (field === $("search") && getComputedStyle(field.closest(".workspace")).display !== "grid") {
     const songs = document.querySelectorAll("#setlist .entry:not(.pause)");
     const firstVisible = songs[Math.max(0, songs.length - 2)] ?? $("setlist-heading");
-    const gap = field.getBoundingClientRect().top - firstVisible.getBoundingClientRect().top;
-    const room = Math.max(0, visibleHeight - safeTop - field.offsetHeight - 56);
+    const gap = fieldBounds.top - firstVisible.getBoundingClientRect().top;
+    const room = Math.max(0, visibleHeight - safeTop - fieldBounds.height - 60);
     target += Math.min(gap, room);
   }
   if (dialog) {
@@ -855,7 +856,7 @@ function alignFocusedField() {
       ? heading.getBoundingClientRect().height : 0;
     target = Math.max(target, dialog.getBoundingClientRect().top + stickyHeight + 10);
   }
-  const offset = field.getBoundingClientRect().top - target;
+  const offset = fieldBounds.top - target;
   if (Math.abs(offset) <= 1) return;
   const scroller = dialog ?? document.scrollingElement;
   scroller?.scrollTo({ top: scroller.scrollTop + offset, behavior: "instant" });
