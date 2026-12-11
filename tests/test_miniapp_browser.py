@@ -2486,6 +2486,11 @@ async def browser_help(browser, engine, actor, origin):
     )
     await browser.js("document.querySelector('dialog[open]').close()")
     await browser.click_menu("Справка и поддержка")
+    await browser.wait("document.querySelector('#help-question')?.getClientRects().length > 0")
+    assert await browser.js(
+        "document.querySelectorAll('details[name=workspace-help-topic]').length === 6"
+        " && !document.querySelector('#workspace-content').innerText.includes('Все вопросы')"
+    )
     await browser.click_named("#workspace-content summary", "Репертуар")
     assert await browser.js(
         "document.querySelector('details[open] > p').innerText.includes('алиасам')"
@@ -2495,7 +2500,6 @@ async def browser_help(browser, engine, actor, origin):
         "document.querySelector('details[open] details[open] .workspace-help-commands')"
         "?.textContent.includes('/catalog')"
     )
-    await browser.click_named("#workspace-content button", "Задать вопрос")
     await browser.js("document.querySelector('#help-question').value = 'Как пригласить звукаря?'")
     await browser.click_named("#help-search button", "Найти ответ")
     await browser.click_named("#help-search button", "На выступление")

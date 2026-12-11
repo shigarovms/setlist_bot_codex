@@ -12,7 +12,7 @@ from aiohttp import web
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from setlist_bot.application.help_search import contents, search_view
+from setlist_bot.application.help_search import search_view
 from setlist_bot.application.importing import Importer
 from setlist_bot.application.miniapp import MiniDrafts
 from setlist_bot.application.miniapp_catalog import CATALOG_OPERATIONS, MiniCatalog
@@ -322,11 +322,7 @@ async def api(request: web.Request) -> web.Response:
                 return web.json_response(result)
             if operation == "help" and request.method == "GET":
                 return web.json_response(
-                    {
-                        "language": user.language,
-                        "topics": workspace_help(user.language),
-                        "faq": contents(user.language),
-                    }
+                    {"language": user.language, "topics": workspace_help(user.language)}
                 )
             if operation == "help_search" and request.method == "POST":
                 return web.json_response(search_view(user.language, payload.get("question")))

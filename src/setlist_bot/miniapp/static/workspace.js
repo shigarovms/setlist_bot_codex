@@ -427,7 +427,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       }
       else if (help) {
         showHelp({
-          root: content, topics: data.topics, faq: data.faq, language, request: accountApi,
+          root: content, topics: data.topics, language, request: accountApi,
           search: question => api("help_search", { question }, "POST"),
           status: message => { status.textContent = message; },
         });

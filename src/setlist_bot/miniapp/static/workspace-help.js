@@ -4,9 +4,9 @@ import { requestDialog } from "./workspace-request-dialog.js";
 const words = withBotLabels("workspace-help", {
   ru: {
     title: "Справка и поддержка", commands: "Команды Telegram",
-    ask: "Задать вопрос", question: "Ваш вопрос", lookup: "Найти ответ",
-    example: "Например, как скачать сет-лист для световика?",
-    all: "Все вопросы", searching: "Ищем ответ в справке…",
+    question: "Ваш вопрос", lookup: "Найти ответ",
+    example: "Например, как скачать PDF?",
+    searching: "Ищем ответ в справке…",
     where: "Куда хотите пригласить человека?", invite: ["В постоянную команду", "На выступление"],
     choose: "Какой вопрос ближе к вашему?",
     unknown: "В справке пока нет ответа на этот вопрос. Попробуйте уточнить, что хотите сделать, или напишите в поддержку.",
@@ -22,9 +22,9 @@ const words = withBotLabels("workspace-help", {
   },
   en: {
     title: "Help and support", commands: "Telegram commands",
-    ask: "Ask a question", question: "Your question", lookup: "Find an answer",
-    example: "For example, how do I download the lighting setlist?",
-    all: "All questions", searching: "Searching help…",
+    question: "Your question", lookup: "Find an answer",
+    example: "For example, how do I download a PDF?",
+    searching: "Searching help…",
     where: "Where would you like to invite them?", invite: ["To the permanent team", "To a performance"],
     choose: "Which question is closest to yours?",
     unknown: "The help library has no answer for this yet. Try a more specific question or contact support.",
@@ -55,7 +55,7 @@ function button(label, action, primary = false) {
   return control;
 }
 
-export function showHelp({ root, topics, faq, language, search, request, status }) {
+export function showHelp({ root, topics, language, search, request, status }) {
   const t = words[language];
   const items = el("ul", "", { class: "workspace-list" });
   for (const { title, text, commands } of topics) {
@@ -71,7 +71,7 @@ export function showHelp({ root, topics, faq, language, search, request, status 
     items.append(item);
   }
   const controls = el("div", "", { class: "workspace-nav workspace-options" });
-  const panel = el("section", "", { id: "help-search", hidden: "" });
+  const panel = el("section", "", { id: "help-search" });
   const form = el("form", "", { class: "workspace-search" });
   const question = el("input", "", {
     id: "help-question", type: "search", required: "", maxlength: "500", placeholder: t.example,
@@ -81,29 +81,11 @@ export function showHelp({ root, topics, faq, language, search, request, status 
   const progress = el("p", "", { role: "status" });
   form.append(el("label", t.question, { for: question.id }), question, submit);
   panel.append(form, progress, results);
-  const ask = button(t.ask, () => openQuestion(), true);
-  ask.setAttribute("aria-controls", panel.id);
-  ask.setAttribute("aria-expanded", "false");
-  controls.append(ask, button(t.contact, contactSupport));
-
-  const library = el("details", "", { class: "help-library" });
-  library.append(el("summary", t.all));
-  for (const { title, articles } of faq) {
-    const group = el("details");
-    group.append(el("summary", title));
-    for (const row of articles) {
-      const entry = el("details");
-      entry.append(el("summary", row.question), el("p", row.answer));
-      group.append(entry);
-    }
-    library.append(group);
-  }
-  root.append(controls, panel, items, library);
+  controls.append(button(t.contact, contactSupport));
+  root.append(panel, controls, items);
 
   function openQuestion(reset = false) {
-    panel.hidden = false;
-    ask.setAttribute("aria-expanded", "true");
-    if (reset) { question.value = ""; results.replaceChildren(); }
+    if (reset) { question.value = ""; progress.textContent = ""; results.replaceChildren(); }
     question.focus();
   }
 

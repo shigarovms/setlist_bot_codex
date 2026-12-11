@@ -68,13 +68,6 @@ def articles(language: str) -> dict[str, Article]:
     return {row.key: row for rows in sections(language).values() for row in rows}
 
 
-def contents(language: str) -> list[dict[str, object]]:
-    return [
-        {"title": title, "articles": [row.view() for row in rows]}
-        for title, rows in sections(language).items()
-    ]
-
-
 @cache
 def index(language: str) -> tuple[dict[str, tuple[frozenset[str], ...]], dict[str, int]]:
     phrases = {
@@ -86,7 +79,12 @@ def index(language: str) -> tuple[dict[str, tuple[frozenset[str], ...]], dict[st
 
 
 def literal(source: str) -> tuple[str, ...]:
-    return tuple(re.findall(r"[^\W_]+", source.casefold().replace("ё", "е")))
+    words = tuple(re.findall(r"[^\W_]+", source.casefold().replace("ё", "е")))
+    if words[:1] == ("как",):
+        return words[1:]
+    if words[:3] in (("how", "do", "i"), ("how", "can", "i")):
+        return words[3:]
+    return words
 
 
 @cache
@@ -115,7 +113,7 @@ def search(language: str, question: object) -> tuple[str, list[str]]:
     require(isinstance(question, str) and 0 < len(question.strip()) <= QUESTION_LIMIT, "input")
     assert isinstance(question, str)
     terms = tokens(question)
-    if not terms or len(terms) > 35:
+    if len(terms) > 35:
         return "unknown", []
     # A person's job alone does not tell us which membership scope the user means.
     if "invite" in terms and terms <= {
@@ -135,8 +133,20 @@ def search(language: str, question: object) -> tuple[str, list[str]]:
     }:
         return "invite", ["invite-team", "invite-gig"]
 
-    if keys := literal_matches(language).get(literal(question)):
+    known = literal_matches(language)
+    if keys := known.get(literal(question)):
         return ("answer" if len(keys) == 1 else "choices"), keys[:3]
+    # Keep both results when a message contains multiple known questions.
+    if "?" in question:
+        choices = list(
+            dict.fromkeys(
+                key for clause in question.split("?") for key in known.get(literal(clause), ())
+            )
+        )
+        if len(choices) > 1:
+            return "choices", choices[:3]
+    if not terms:
+        return "unknown", []
 
     phrases, frequencies = index(language)
     exact = [key for key, forms in phrases.items() if terms == forms[0]]

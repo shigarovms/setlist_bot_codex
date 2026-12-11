@@ -1241,6 +1241,4 @@ pre {
 
 #help-search { margin-block: var(--section-gap); }
 #help-search h2 { overflow-wrap: anywhere; }
-.help-library details { margin-block: 8px; padding: 8px 10px; }
-.help-library summary { padding-block: 8px; overflow-wrap: anywhere; }
 .help-request-text { white-space: pre-wrap; overflow-wrap: anywhere; }
