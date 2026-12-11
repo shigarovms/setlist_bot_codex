@@ -5,7 +5,7 @@ from functools import lru_cache
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
@@ -291,14 +291,23 @@ class PdfDocuments:
                 )
                 if part
             )
-            canvas.setFont(FONT, 10)
-            canvas.drawString(28, height - 26, self._shorten(info, width - 56, FONT, 10))
             username = str(payload.get("bot_username", "")).lstrip("@")
             credit = tr(
                 language, "pdf_created_with", bot="@" + username if username else "Telegram bot"
             )
-            canvas.setFont(FONT, 7)
-            canvas.drawRightString(width - 28, height - 40, credit)
+            info_size, credit_size = 10, 7
+            credit_width = pdfmetrics.stringWidth(credit, FONT, credit_size)
+            info_width = document.width - credit_width - 12
+            baseline = height - 26
+            # Align the tops of the capitals despite the two different font sizes.
+            cap_height = cast(TTFont, pdfmetrics.getFont(FONT)).face.capHeight / 1000
+            credit_baseline = baseline + (info_size - credit_size) * cap_height
+            canvas.setFont(FONT, info_size)
+            canvas.drawString(
+                document.leftMargin, baseline, self._shorten(info, info_width, FONT, info_size)
+            )
+            canvas.setFont(FONT, credit_size)
+            canvas.drawRightString(width - document.rightMargin, credit_baseline, credit)
             canvas.setFont(FONT, 6)
             canvas.drawRightString(
                 width - 28, 18, tr(language, "pdf_page", number=canvas.getPageNumber())

@@ -203,6 +203,33 @@ def test_pdf_omits_approval_status_and_person_but_keeps_bot_credit(audience, lan
     assert "@botToPract696_bot" in value and payload["group_name"] in value
 
 
+@pytest.mark.parametrize("audience", ["musicians", "lights"])
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_header_aligns_capitals_and_reserves_space_for_bot_credit(audience, language):
+    from reportlab.pdfbase import pdfmetrics
+
+    from setlist_bot.infrastructure.pdf import FONT
+
+    payload = sample_payload()
+    payload["concert_title"] = "Большой концерт " * 20
+    payload["bot_username"] = "setListDuration_bot"
+    pdf = reader(PdfDocuments().render(payload, audience, language, language == "en"))
+    for page in pdf.pages:
+        header = {}
+
+        def capture(value, cm, tm, font, size, header=header):
+            if value.startswith(payload["group_name"]) or "@setListDuration_bot" in value:
+                cap = font["/FontDescriptor"]["/CapHeight"]
+                header[size] = (value.strip(), tm[4], tm[5] + size * cap / 1000)
+
+        page.extract_text(visitor_text=capture)
+        info, left, info_top = header[10]
+        _, right, credit_top = header[7]
+        assert info_top == pytest.approx(credit_top, abs=0.01)
+        assert info.endswith("…")
+        assert left + pdfmetrics.stringWidth(info, FONT, 10) + 11.99 <= right
+
+
 def test_long_titles_and_large_setlists_add_pages_without_shrinking_or_losing_titles():
     payload = sample_payload()
     block = payload["snapshot"]["blocks"][0]
