@@ -28,13 +28,21 @@ async def test_help_and_support_work_without_a_band_and_reuse_telegram_delivery(
         assert len(help_ru["topics"]) == 6
         catalog = next(topic for topic in help_ru["topics"] if topic["title"] == "Репертуар")
         assert "алиасам" in catalog["text"] and "/catalog" in catalog["commands"]
-        assert sum(len(section["articles"]) for section in help_ru["faq"]) == 46
+        assert sum(len(section["articles"]) for section in help_ru["faq"]) == 49
         question = {"question": "Как пригласить звукаря?"}
         await post(client, 3, "help_search", {"question": " "}, 403)
         assert (await client.post("/miniapp/api/help_search", json=question)).status == 401
         result = await post(client, 3, "help_search", question)
         assert result["kind"] == "invite"
         assert [row["key"] for row in result["articles"]] == ["invite-team", "invite-gig"]
+        for question, key, label in [
+            ("как изменить владельца?", "transfer-owner", "Передать владение"),
+            ("как назначить администратора?", "grant-admin", "Назначить администратором"),
+        ]:
+            result = await post(client, 3, "help_search", {"question": question})
+            assert result["kind"] == "answer"
+            [article] = result["articles"]
+            assert article["key"] == key and label in article["answer"]
         async with PostgresUnitOfWork(engine) as uow:
             assert not await uow.store.find(Outbox) and not await uow.store.find(Confirmation)
         await send("/language en", actor=3, private=True)

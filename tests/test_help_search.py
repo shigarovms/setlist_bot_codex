@@ -4,11 +4,11 @@ from setlist_bot.application.help_search import articles, contents, search
 from setlist_bot.domain.rules import AppError
 
 
-def test_help_has_all_46_approved_topics_in_both_languages():
+def test_help_has_all_49_topics_in_both_languages():
     ru, en = articles("ru"), articles("en")
-    assert list(ru) == list(en) and len(ru) == 46
+    assert list(ru) == list(en) and len(ru) == 49
     for language in ("ru", "en"):
-        assert sum(len(group["articles"]) for group in contents(language)) == 46
+        assert sum(len(group["articles"]) for group in contents(language)) == 49
         for key, row in articles(language).items():
             assert search(language, row.question) == ("answer", [key])
             for alias in row.aliases:
@@ -25,6 +25,17 @@ def test_help_has_all_46_approved_topics_in_both_languages():
         ("ru", "Как подать заявку на встулпение", ("answer", ["apply-band"])),
         ("ru", "Почему я не вижу группу после приглашения?", ("answer", ["missing-band"])),
         ("ru", "Куда написать про ошибку?", ("answer", ["support"])),
+        ("ru", "как изменить владельца?", ("answer", ["transfer-owner"])),
+        ("ru", "как назначить администратора?", ("answer", ["grant-admin"])),
+        (
+            "ru",
+            "как изменить владельца? как назначить администратора?",
+            ("choices", ["grant-admin", "transfer-owner"]),
+        ),
+        ("ru", "Как сделать нашего звукаря админом?", ("answer", ["grant-admin"])),
+        ("ru", "Как снять права админа?", ("answer", ["revoke-admin"])),
+        ("en", "How do I change the band owner?", ("answer", ["transfer-owner"])),
+        ("en", "How do I grant admin rights?", ("answer", ["grant-admin"])),
         ("ru", "Почему не скачивается PDF?", ("unknown", [])),
         ("ru", "Как называется гора на Марсе", ("unknown", [])),
         ("en", "How do I invite a sound engineer?", ("invite", ["invite-team", "invite-gig"])),
