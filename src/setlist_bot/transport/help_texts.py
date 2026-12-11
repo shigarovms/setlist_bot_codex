@@ -251,11 +251,14 @@ WORKSPACE_HELP = {
 def workspace_help(language: str) -> list[dict[str, str]]:
     commands = {
         "ru": {
-            "start": "/help — справка, /support — поддержка в личном чате.",
+            "start": (
+                "/help — справка, /support — задать вопрос или связаться с поддержкой "
+                "в личном чате."
+            ),
             "catalog": "/catalog — таблица песен в чате коллектива.",
         },
         "en": {
-            "start": "/help — help, /support — support in a private chat.",
+            "start": "/help — help, /support — ask a question or contact support in private.",
             "catalog": "/catalog — song table in the band chat.",
         },
     }[language]

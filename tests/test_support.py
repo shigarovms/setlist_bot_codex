@@ -216,3 +216,70 @@ async def test_blocked_user_does_not_block_queue_and_staff_are_notified(engine, 
         assert (await uow.store.find(Outbox, chat_id=2))[0].sent
         notice = (await uow.store.find(Outbox, chat_id=-900))[0]
         assert "не доставлен" in notice.text and not notice.sent
+
+
+async def test_faq_and_prepared_support_request_in_private_chat(engine, world):
+    async with PostgresUnitOfWork(engine) as uow:
+        await Support(uow.store, world.admin).configure(-900, "shigarovms")
+    processor = Processor(
+        engine, bot_username="unit_bot", miniapp_public_base_url="https://example.org"
+    )
+    ids = count(900100)
+
+    async def send(text, *, actor=2, reply=None):
+        return await processor.process(
+            next(ids), actor, actor, text, private=True, reply_message_id=reply
+        )
+
+    async def remember(response, identifier):
+        message = Message(
+            message_id=identifier, date=datetime.now(UTC), chat=Chat(id=2, type="private")
+        )
+        await processor.remember_response(2, response, [message])
+
+    menu = await send("/support")
+    assert menu.buttons == [
+        ("Задать вопрос", "faq_ask"),
+        ("Связаться с поддержкой", "faq_contact"),
+    ]
+    prompt = await send("faq_ask")
+    await remember(prompt, 101)
+    clarify = await send("Как пригласить звукаря?", reply=101)
+    assert [label for label, _ in clarify.buttons][:2] == ["В постоянную команду", "На выступление"]
+    answer = await send(clarify.buttons[1][1])
+    assert "Изменить состав выступления" in answer.text
+    assert answer.buttons[0][0] == "Помогло"
+    prompt = await send("faq_ask")
+    await remember(prompt, 102)
+    other = await send("Почему не скачивается PDF?", reply=102)
+    assert "пока нет ответа" in other.text
+
+    await remember(await send("faq_contact"), 103)
+    first = await send("Скачивание не работает", reply=103)
+    await remember(first, 104)
+    async with PostgresUnitOfWork(engine) as uow:
+        assert not await uow.store.find(Outbox)
+    denied = await send(first.buttons[0][1], actor=3)
+    assert denied.text == tr("ru", "input_expired")
+    # A reply to the preview is not a confirmation.
+    assert await send("Отправить", reply=104) is None
+    await remember(await send(first.buttons[1][1]), 105)
+    denied = await send(first.buttons[0][1])
+    assert denied.text == tr("ru", "input_expired")
+    second = await send("PDF не скачивается после выбора «Для всех».", reply=105)
+    await remember(second, 106)
+    assert "передано" in (await send(second.buttons[0][1])).text
+    denied = await send(second.buttons[0][1])
+    assert denied.text == tr("ru", "input_expired")
+    async with PostgresUnitOfWork(engine) as uow:
+        (event,) = await uow.store.find(Outbox, support_kind="request")
+        assert event.chat_id == -900 and "не скачивается после выбора" in event.text
+        assert "звукаря" not in event.text and "Скачивание не работает" not in event.text
+
+    await remember(await send("faq_contact"), 107)
+    cancelled = await send("Проверка отмены.", reply=107)
+    await send(cancelled.buttons[2][1])
+    denied = await send(cancelled.buttons[0][1])
+    assert denied.text == tr("ru", "input_expired")
+    async with PostgresUnitOfWork(engine) as uow:
+        assert len(await uow.store.find(Outbox, support_kind="request")) == 1

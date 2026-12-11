@@ -47,7 +47,8 @@ export function requestDialog({ title, labels: t, operation, request, refresh, s
   const actions = el("div", "", { class: "toolbar" });
   const retry = button(t.check, () => void deliver());
   retry.hidden = true;
-  actions.append(retry, button(t.close, () => dialog.close()));
+  const closeButton = button(t.close, () => dialog.close());
+  actions.append(retry, closeButton);
   dialog.append(el("h2", title), body, message, actions);
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -89,7 +90,7 @@ export function requestDialog({ title, labels: t, operation, request, refresh, s
   }
 
   return {
-    body, message, dialog,
+    body, message, dialog, closeButton,
     send(trigger, payload, api = request, complete = finish, failure = null) {
       if (attempt || busy) return;
       trigger.disabled = true;

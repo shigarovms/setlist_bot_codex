@@ -41,7 +41,7 @@ Menu = Literal["default", "private", "group", "admin"]
 # Only user-facing commands belong here; callbacks and commands requiring opaque
 # identifiers are intentionally excluded. Backend permissions remain authoritative.
 DESCRIPTIONS: dict[str, tuple[str, str]] = {
-    "support": ("Поддержка", "Support"),
+    "support": ("Справка и поддержка", "Help and support"),
     "groups": ("Мои коллективы", "My bands"),
     "concerts": ("Выступления коллектива", "Band performances"),
     "my_gigs": ("Моё расписание", "My schedule"),

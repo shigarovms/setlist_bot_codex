@@ -577,6 +577,10 @@ class Controller:
         if command == "set_support_chat":
             await Support(self.store, self.user).configure(self.chat_id, self.sender_username)
             return Response(self.t("support_configured"))
+        if command.startswith("faq_"):
+            from setlist_bot.transport.support_dialog import handle
+
+            return await handle(self, command, args)
         if command == "support_cancel":
             rows = await self.store.find(
                 Confirmation, id=UUID(args), user_id=self.user.id, chat_id=self.chat_id
@@ -595,6 +599,10 @@ class Controller:
                     + f" https://t.me/{self.bot_username}?start=support"
                     + help_link
                 )
+            if self.workspace_enabled:
+                from setlist_bot.transport.support_dialog import open_menu
+
+                return await open_menu(self)
             if not await self.store.find(SupportSettings, key="main"):
                 return Response(self.t("support_unavailable") + help_link)
             for row in await self.store.find(

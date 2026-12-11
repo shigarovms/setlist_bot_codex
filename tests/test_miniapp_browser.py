@@ -2495,8 +2495,28 @@ async def browser_help(browser, engine, actor, origin):
         "document.querySelector('details[open] details[open] .workspace-help-commands')"
         "?.textContent.includes('/catalog')"
     )
-    await browser.click_named("#workspace-content button", "Связаться с поддержкой")
+    await browser.click_named("#workspace-content button", "Задать вопрос")
+    await browser.js("document.querySelector('#help-question').value = 'Как пригласить звукаря?'")
+    await browser.click_named("#help-search button", "Найти ответ")
+    await browser.click_named("#help-search button", "На выступление")
+    await browser.wait(
+        "document.querySelector('#help-search')?.innerText.includes('Изменить состав выступления')"
+    )
+    await browser.assert_button_text_fits()
+    await browser.click_named("#help-search button", "Связаться с поддержкой")
     await browser.js("document.getElementById('support-message').value = 'Вопрос о репертуаре'")
+    await browser.click_named("dialog[open] button", "Проверить обращение")
+    assert await browser.js(
+        "document.querySelector('dialog[open] .help-request-text').innerText"
+        " === 'Вопрос о репертуаре'"
+    )
+    async with PostgresUnitOfWork(engine) as uow:
+        assert not await uow.store.find(Outbox, support_kind="request")
+    await browser.click_named("dialog[open] button", "Изменить текст")
+    assert await browser.js(
+        "document.getElementById('support-message').value === 'Вопрос о репертуаре'"
+    )
+    await browser.click_named("dialog[open] button", "Проверить обращение")
     await browser.click_named("dialog[open] button", "Отправить обращение")
     await process_catalog_request(engine)
     await browser.wait(

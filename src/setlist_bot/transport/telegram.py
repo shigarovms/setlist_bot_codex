@@ -326,20 +326,14 @@ class Processor:
                                     data.get("kind") == "support"
                                     and data.get("prompt_id") == reply_message_id
                                 ):
-                                    if session.expires_at <= now():
-                                        await uow.store.delete(session)
-                                        return Response(
-                                            tr(user.language, "input_expired"),
-                                            delete_message_ids=[reply_message_id],
-                                        )
-                                    delivered = await Support(uow.store, user).submit(command)
-                                    await uow.store.delete(session)
-                                    return Response(
-                                        tr(
-                                            user.language,
-                                            "support_sent" if delivered else "support_unavailable",
-                                        ),
-                                        delete_message_ids=[reply_message_id],
+                                    if data.get("step") == "preview":
+                                        return None
+                                    from setlist_bot.transport.support_dialog import (
+                                        input_reply as support_input,
+                                    )
+
+                                    return await support_input(
+                                        controller, session, command, reply_message_id
                                     )
                     selection_before = await controller.selection.active() if private else None
                     references = (
@@ -732,7 +726,11 @@ class Processor:
                 )
                 if rows:
                     rows[0].command = json.dumps(
-                        {"kind": "support", "prompt_id": messages[-1].message_id}
+                        {
+                            **json.loads(rows[0].command),
+                            "prompt_id": messages[-1].message_id,
+                            "message_ids": [message.message_id for message in messages],
+                        }
                     )
             if response.command_input_id is not None and messages:
                 rows = await uow.store.find(
