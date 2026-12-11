@@ -77,7 +77,7 @@ async def test_connect_from_group_welcome_and_require_owner_confirmation(engine,
             welcome = await c.execute("on_added")
             token = welcome.group_creation_id
             assert welcome.buttons == [
-                ("Подключить коллектив", f"https://t.me/{BOT_NAME}?startapp=ws_setup_{token.hex}")
+                ("＋ Создать коллектив", f"https://t.me/{BOT_NAME}?startapp=ws_setup_{token.hex}")
             ]
         messages = await send_response(bot, -333, welcome)
         await Processor(engine).remember_response(-333, welcome, messages)
@@ -103,7 +103,8 @@ async def test_connect_from_group_welcome_and_require_owner_confirmation(engine,
         assert await post(client, 2, "onboarding_action", request) == queued
         await get(client, 3, "onboarding_status", 403, request=request["request"])
         assert await deliver_one_outbox(bot, engine)
-        assert len(telegram.sent) == len(telegram.edits) == 1
+        assert len(telegram.sent) == 2 and len(telegram.edits) == 1
+        assert telegram.sent[-1].chat_id == 1
         assert telegram.edits[0].message_id == messages[0].message_id
         assert "Новая группа" in telegram.edits[0].text
         async with PostgresUnitOfWork(engine) as uow:
@@ -139,7 +140,6 @@ async def test_connect_from_group_welcome_and_require_owner_confirmation(engine,
             assert card.edit_message_ids == [messages[0].message_id]
             assert [label for label, _ in card.buttons] == [
                 "Открыть коллектив",
-                "Вступить в коллектив",
             ]
         receipt = await get(client, 2, "onboarding_status", request=request["request"])
         assert receipt["status"] == "completed"

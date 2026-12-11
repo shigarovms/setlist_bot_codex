@@ -1,7 +1,7 @@
 """Permanent team views and commands shared by the Mini App and browser."""
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.member_boards import queue_member_board
@@ -11,10 +11,12 @@ from setlist_bot.application.team import Team
 from setlist_bot.application.user_lookup import checked_target, known_user
 from setlist_bot.domain.concerts import today
 from setlist_bot.domain.entities import (
+    ChatBinding,
     Concert,
     GigInvitation,
     Group,
     Membership,
+    Outbox,
     StaffContact,
     StaffRole,
     User,
@@ -29,7 +31,8 @@ CONTACT_ACTIONS = {"role_remove", "role_visibility", "role_move", "role_priority
 
 def person_name(person: User, member: Membership | None = None) -> str:
     return (
-        person.profile.get("name")
+        (member.musical_role if member and member.status == "pending" else "")
+        or person.profile.get("name")
         or (member.musical_role if member else "")
         or person.display_name
         or (f"@{person.username}" if person.username else "—")
@@ -78,6 +81,9 @@ class WorkspaceTeam:
             invitations.append(
                 {
                     "band": group.name,
+                    "sender": await self.groups.name(
+                        group.id, UUID(member.invitation["sender_id"])
+                    ),
                     "id": str(member.id),
                     "version": member.version,
                     "roles": member.invitation["roles"],
@@ -117,7 +123,10 @@ class WorkspaceTeam:
                 by_user.setdefault(contact.user_id, []).append(
                     {"id": str(contact.id), "name": roles[contact.role_id]}
                 )
+        from setlist_bot.application.onboarding import role_choices
+
         return {
+            "role_choices": await role_choices(self.store, self.user, group.id),
             "language": self.user.language,
             "band": group.name,
             "admin": admin,
@@ -197,6 +206,9 @@ class WorkspaceTeam:
             if personal
             else {
                 "invite",
+                "join_link",
+                "rotate_link",
+                "invite_chat",
                 "approve",
                 "reject",
                 "withdraw",
@@ -212,6 +224,10 @@ class WorkspaceTeam:
         )
         require(action in allowed, "input")
         result: dict[str, Any] = {"action": action}
+        if action in ("invite_chat", "join_link", "rotate_link"):
+            if action == "rotate_link":
+                result["previous"] = str(UUID(text_field(body, "previous", 36)))
+            return result
         if action in ("invite", "request_roles"):
             result["roles"] = text_field(body, "roles", 4000)
             if action == "invite":
@@ -258,7 +274,12 @@ class WorkspaceTeam:
             member, group = await self.own_membership(personal_id)
             require(group.id == group_id and member.version == command["version"], "input_expired")
             if action == "respond":
+                joining = member.status != "active" and command["accept"]
                 await self.team.respond(member.id, member.version, command["accept"])
+                if joining:
+                    from setlist_bot.application.join_requests import applicant_result
+
+                    await applicant_result(self.store, member, True)
             elif action == "leave_preview":
                 await self.team.check_remove(member)
                 return {"bookings": await self.bookings(member)}
@@ -267,6 +288,25 @@ class WorkspaceTeam:
                 await self.team.remove(member.id, member.version)
             return {}
         group = await self.groups.access(group_id, admin=action != "request_roles")
+        if action in ("join_link", "rotate_link", "invite_chat"):
+            bindings = await self.store.find(ChatBinding, group_id=group.id)
+            require(bool(bindings), "bind_first")
+            if action == "invite_chat":
+                self.store.add(
+                    Outbox(
+                        chat_id=bindings[0].chat_id,
+                        group_id=group.id,
+                        support_kind="join_dm",
+                        text="invite_chat",
+                        payload={"actor": str(self.user.id), "epoch": group.lifecycle_version},
+                    )
+                )
+                return {}
+            if action == "rotate_link":
+                require(str(group.join_token) == command["previous"], "input_expired")
+            if group.join_token is None or action == "rotate_link":
+                group.join_token = uuid4()
+            return {"token": str(group.join_token)}
         if action == "request_roles":
             await self.groups.request_roles(group_id, [command["roles"]])
             await queue_member_board(self.store, group_id, ensure=True)

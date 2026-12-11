@@ -163,6 +163,10 @@ async def deliver_one_outbox(
             event = await uow.store.get(Outbox, pending.id, lock=True)
             if event.sent:
                 return False
+            if event.support_kind == "join_dm":
+                from setlist_bot.infrastructure.join_delivery import deliver_join
+
+                return await deliver_join(bot, uow, event)
             if event.support_kind == "onboarding":
                 from setlist_bot.infrastructure.onboarding_delivery import deliver_onboarding
 

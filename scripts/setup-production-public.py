@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 ROOT = Path("/opt/setlist_bot_codex")
 SANDBOX = Path("/opt/setlist_bot_sandbox")
 CONTAINER = "setlist_bot_codex-db-1"
-SCHEMA = "f674ef62bc3f"
+SCHEMA = "a9270bca195a"
 EDGE = "setlist-public-edge"
 
 

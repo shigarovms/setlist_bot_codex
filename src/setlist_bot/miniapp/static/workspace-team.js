@@ -1,9 +1,23 @@
 import { withBotLabels } from "./bot-labels.js";
-import { requestDialog } from "./workspace-request-dialog.js";
+import { rolePicker } from "./workspace-onboarding.js";
+import { requestDialog, pollRequest, confirmAction } from "./workspace-request-dialog.js";
 import { performerCaption } from "./workspace-staffing.js";
 
 const copy = withBotLabels("workspace-team", {
   ru: {
+    byChat: "Пригласить через общий чат", byLink: "Пригласить по ссылке", byName: "Пригласить по @username",
+    chatHelp: "Участники сами укажут роли. Вам останется подтвердить заявки.",
+    linkHelp: "Отправьте ссылку нужным людям в любом мессенджере.",
+    nameHelp: "Предложите конкретному человеку одну или несколько ролей.",
+    sendInvite: "Отправить приглашение", sent: "Приглашение отправлено на доставку.",
+    from: "Приглашает", choose: "Выберите или укажите хотя бы одну роль.", propose: "Предложите роли",
+    unknown: "Пока не удалось найти этот аккаунт. Проверьте написание или отправьте ссылку для вступления.",
+    copy: "Скопировать ссылку", copied: "Ссылка скопирована.", share: "Поделиться ссылкой", renew: "Обновить ссылку",
+    linkNote: "По ссылке можно подать заявку. Доступ появится только после одобрения администратором.",
+    rotate: "Создать новую ссылку? Старая перестанет действовать для всех.",
+    accept: "Принять", declineShort: "Отклонить", ask: "Отклонить заявку", inviteQuestion: "Отклонить приглашение",
+    applied: "Решение сохранено.", accepted: "Вы вступили в коллектив.", joined: "Открыть коллектив",
+    already: "Действующие роли сохранены. Новое приглашение не требуется.",
     inbox: "Приглашения в команду", back: "К коллективу",
     roles: "Роли", myRoles: "Мои роли", noRoles: "Роли не назначены", empty: "Приглашений в команду пока нет.",
     owner: "Владелец", admin: "Администратор", member: "Участник", active: "В команде",
@@ -23,6 +37,17 @@ const copy = withBotLabels("workspace-team", {
     busy: "Запрос обрабатывается…", done: "Изменения сохранены.", reload: "Обновить список",
   },
   en: {
+    byChat: "Invite in the group chat", byLink: "Invite by link", byName: "Invite by @username",
+    chatHelp: "Members choose their roles. You review applications.",
+    linkHelp: "Share a link in any messenger.", nameHelp: "Offer roles to a specific person.",
+    sendInvite: "Send invitation", sent: "Invitation queued for delivery.", propose: "Offer roles",
+    from: "Invited by", choose: "Select or enter at least one role.", unknown: "Account not found. Check the username or share an application link.",
+    copy: "Copy link", copied: "Link copied.", share: "Share link", renew: "Refresh link",
+    linkNote: "Anyone with the link can apply. An administrator must approve each application.",
+    rotate: "Generate a new link? The old one will stop working for everyone.",
+    accept: "Accept", declineShort: "Decline", ask: "Decline application", inviteQuestion: "Decline invitation",
+    applied: "Decision saved.", accepted: "You joined the band.", joined: "Open band",
+    already: "Existing roles retained. No new invitation needed.",
     inbox: "Team invitations", back: "Back to band",
     roles: "Roles", myRoles: "My roles", noRoles: "No roles assigned", empty: "No team invitations yet.",
     owner: "Owner", admin: "Administrator", member: "Member", active: "On the team",
@@ -56,6 +81,52 @@ function button(text, handler, primary = false) {
   const node = el("button", text, { type: "button", ...(primary ? { class: "primary" } : {}) });
   node.addEventListener("click", handler);
   return node;
+}
+
+export function quickDecision({ row, language, api, refresh, status }) {
+  const t = copy[language];
+  const root = el("div", "", { class: "toolbar" });
+  const joining = row.kind === "join";
+  let running = false, attempt;
+  const run = async accept => {
+    if (running) return;
+    if (!attempt && !accept) {
+      const question = [joining ? t.ask : t.inviteQuestion, row.band, row.subject].filter(Boolean).join(" · ") + "?";
+      if (!await confirmAction(question, t.declineShort, language)) return;
+    }
+    running = true;
+    yes.disabled = no.disabled = true;
+    status(t.busy);
+    const action = joining ? (accept ? "approve" : "reject") : "respond";
+    attempt ??= { api, payload: { action, target: row.id, version: row.version, request_id: crypto.randomUUID(),
+      ...(!joining ? { accept } : {}) } };
+    try {
+      const result = await pollRequest(attempt, "team_action", () => root.isConnected);
+      if (!result) return;
+      if (result.status === "pending") {
+        yes.hidden = no.hidden = true;
+        retry.hidden = retry.disabled = false;
+        return;
+      }
+      await refresh();
+      status(result.status === "failed" ? result.message : accept && !joining && row.kind !== "roles" ? t.accepted : t.applied);
+    } catch (error) {
+      status(error.message);
+      if (error.data && !["busy", "unavailable"].includes(error.data.error)) {
+        await refresh();
+        status(error.message);
+      } else {
+        yes.hidden = no.hidden = true;
+        retry.hidden = false;
+      }
+    } finally { running = false; }
+  };
+  const yes = button(t.accept, () => run(true), true);
+  const no = button(t.declineShort, () => run(false));
+  const retry = button(t.check, () => run(attempt.payload.accept));
+  retry.hidden = true;
+  root.append(yes, no, retry);
+  return root;
 }
 
 export function teamView({ root, language, requests, refresh, status, dateText, contactUrl, exit }) {
@@ -118,53 +189,103 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     input.focus();
   }
 
-  function roleForm(inviting = false) {
-    const action = inviting ? "invite" : "request_roles";
-    const panel = modal(t[action]);
-    const form = el("form", "", { class: "import-fields" });
-    const roles = el("textarea", "", { id: "team-roles-input", rows: "3", maxlength: "4000", required: "" });
-    let reference;
-    if (inviting) {
-      reference = el("input", "", { id: "team-recipient", maxlength: "64", required: "", autocomplete: "off" });
-      form.append(el("label", t.reference, { for: reference.id }), reference);
-    }
-    const submit = el("button", inviting ? t.preview : t.confirm, { type: "submit", class: "primary" });
-    form.append(el("label", t.roleInput, { for: roles.id }), roles, submit);
-    panel.body.append(form);
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      const value = roles.value;
-      if (!inviting) {
-        panel.send(submit, { action, roles: value });
-        return;
-      }
-      if (submit.disabled) return;
-      submit.disabled = true;
-      panel.message.textContent = t.busy;
-      const identifier = reference.value;
-      try {
-        const person = await requests.recipient(identifier);
-        if (!panel.dialog.open) return;
-        panel.message.textContent = "";
-        const heading = el("h3");
-        heading.append(performerCaption(person));
-        panel.body.replaceChildren(heading,
-          el("p", value, { class: "performance-info" }),
-          button(t.invite, event => panel.send(event.currentTarget, {
-            action, target: person.id, reference: identifier, roles: value,
-          }), true));
-      } catch (error) {
-        panel.message.textContent = error.message;
-      } finally {
-        submit.disabled = false;
-      }
+  let teamData;
+  function inviteMenu() {
+    const panel = modal(t.invite);
+    const items = el("div", "", { class: "invite-options" });
+    const chat = button(t.byChat, () => panel.send(chat, { action: "invite_chat" }, requests.group,
+      async () => { panel.dialog.close(); await refresh(); status(t.sent); }), true);
+    items.append(chat, el("small", t.chatHelp),
+      button(t.byLink, event => linkView(panel, event.currentTarget)), el("small", t.linkHelp),
+      button(t.byName, () => { panel.dialog.close(); roleForm(true); }), el("small", t.nameHelp));
+    panel.body.append(items);
+  }
+
+  async function linkView(panel, trigger, previous = null) {
+    if (previous && !await confirmAction(t.rotate, t.renew, language)) return;
+    panel.send(trigger, { action: previous ? "rotate_link" : "join_link", previous }, requests.group, result => {
+      const url = "https://t.me/" + teamData.bot_username + "?startapp=ws_joinchat_" + result.token.replaceAll("-", "");
+      const address = el("input", "", { type: "text", readonly: "", value: url, "aria-label": t.byLink });
+      address.onclick = () => address.select();
+      const actions = el("div", "", { class: "invite-options" });
+      const share = button(t.share, async () => {
+        const tg = window.Telegram?.WebApp;
+        const link = "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(teamData.band);
+        try {
+          if (tg?.initData && tg.openTelegramLink) tg.openTelegramLink(link);
+          else if (navigator.share) await navigator.share({ title: teamData.band, url });
+          else window.open(link, "_blank", "noopener,noreferrer");
+        } catch (error) { if (error.name !== "AbortError") address.select(); }
+      }, true);
+      const copyLink = button(t.copy, async () => {
+        try { await navigator.clipboard.writeText(url); panel.message.textContent = t.copied; }
+        catch { address.select(); }
+      });
+      actions.append(el("h3", teamData.band), el("p", t.linkNote), address, share, copyLink,
+        button(t.renew, event => linkView(panel, event.currentTarget, result.token)));
+      panel.body.replaceChildren(actions);
     });
   }
 
+  function roleForm(inviting = false) {
+    const action = inviting ? "invite" : "request_roles";
+    const panel = modal(inviting ? t.byName : t[action]);
+    const form = el("form", "", { class: "import-fields" });
+    const picker = rolePicker(language, teamData.role_choices, [], "team-roles-input");
+    let reference, person, timer, lookup = 0;
+    const submit = el("button", inviting ? t.sendInvite : t.confirm, { type: "submit", class: "primary" });
+    if (inviting) {
+      picker.root.querySelector("legend").textContent = t.propose;
+      reference = el("input", "", { id: "team-recipient", maxlength: "64", required: "", autocomplete: "off",
+        autocapitalize: "none", spellcheck: "false", placeholder: "@username" });
+      const preview = el("div", "", { role: "status", class: "recipient-preview" });
+      form.append(el("label", t.reference, { for: reference.id }), reference, preview);
+      submit.disabled = true;
+      reference.oninput = () => {
+        const current = ++lookup, value = reference.value.trim();
+        person = null;
+        preview.replaceChildren();
+        clearTimeout(timer);
+        submit.disabled = true;
+        if (!value || value === "@") return;
+        timer = setTimeout(async () => {
+          preview.textContent = t.busy;
+          try {
+            const match = await requests.recipient(value);
+            if (lookup !== current || !panel.dialog.open) return;
+            person = match;
+            preview.replaceChildren("✓ ", performerCaption(match));
+            submit.disabled = false;
+          } catch (error) {
+            if (lookup !== current || !panel.dialog.open) return;
+            preview.textContent = error.data?.error === "admin_user_unknown" ? t.unknown : error.message;
+            preview.append(button(t.byLink, event => linkView(panel, event.currentTarget)));
+          }
+        }, 350);
+      };
+    }
+    form.append(picker.root, submit);
+    panel.body.append(form);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (submit.disabled || (inviting && !person)) return;
+      const roles = picker.value();
+      if (!roles) { panel.message.textContent = t.choose; return; }
+      if (!inviting) { panel.send(submit, { action, roles }); return; }
+      reference.disabled = true;
+      panel.send(submit, { action, target: person.id, reference: reference.value, roles }, requests.group, async result => {
+        panel.dialog.close();
+        await refresh();
+        status(result.invited ? t.sent : t.already);
+      }, () => { reference.disabled = false; });
+    };
+  }
+
   function renderTeam(data) {
+    teamData = data;
     root.append(el("h2", t[data.admin ? "title" : "myRoles"]));
     const menu = el("div", "", { class: "toolbar" });
-    if (data.admin) menu.append(button(t.invite, () => roleForm(true), true));
+    if (data.admin) menu.append(button(t.invite, inviteMenu, true));
     menu.append(button(t.request_roles, () => roleForm()));
     root.append(menu);
     const list = el("ul", "", { class: "workspace-list" });
@@ -185,8 +306,12 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
         ops.append(membershipAction("retry", row), membershipAction("withdraw", row));
       }
       if (row.requested?.length) item.append(el("p", `${t.requested} · ${row.requested.join(", ")}`));
-      if (data.admin && (row.requested || row.status === "pending"))
+      if (data.admin && row.status === "pending") {
+        item.append(quickDecision({ row: { ...row, kind: "join", band: data.band, subject: row.name },
+          language, api: requests.group, refresh, status }));
+      } else if (data.admin && row.requested) {
         ops.append(membershipAction("approve", row), membershipAction("reject", row));
+      }
       if (data.owner && !row.self && row.status === "active") {
         ops.append(membershipAction(row.right === "admin" ? "revoke" : "grant", row),
           button(t.transfer, () => transfer(row)));
@@ -239,20 +364,15 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     if (!rows.length) root.append(el("p", t.empty));
     for (const row of rows) {
       const item = el("li", "", { id: `team-${row.id}` });
-      item.append(el("h3", row.band), el("p", t[row.already_member ? "addIntro" : "inviteIntro"]),
+      item.append(el("h3", row.band), el("small", t.from + " · " + row.sender),
+        el("p", t[row.already_member ? "addIntro" : "inviteIntro"]),
         el("p", `${t.roles} · ${row.roles.join(", ")}`));
-      const ops = el("div", "", { class: "toolbar" });
-      for (const [key, accept] of [[row.already_member ? "add" : "join", true], ["decline", false]]) {
-        ops.append(button(t[key], () => confirm({
-          key, label: row.band, detail: row.roles.join(", "),
-          payload: { action: "respond", version: row.version, accept }, api: requests.personal(row.id),
-        }), accept));
-      }
-      item.append(ops);
+      item.append(quickDecision({ row: { ...row, kind: row.already_member ? "roles" : "team_invite" },
+        language, api: requests.personal(row.id), refresh, status }));
       list.append(item);
     }
     root.append(list);
   }
 
-  return { renderTeam, renderContact, renderInbox, openInvite: () => roleForm(true) };
+  return { renderTeam, renderContact, renderInbox, openInvite: inviteMenu };
 }

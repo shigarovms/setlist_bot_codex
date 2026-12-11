@@ -78,8 +78,34 @@ async def redirect(c: Controller, section: str, *, message: str = "onboarding_in
     )
 
 
+BAND_SHORTCUTS = {
+    "tm_list": "team",
+    "sf_team": "team",
+    "group_catalog": "catalog",
+    "group_manage": "join",
+    "group_concerts": "join",
+}
+
+
+async def legacy_shortcut(c: Controller, command: str, args: str) -> Response | None:
+    """Keep earlier navigation buttons usable without starting the old text menus."""
+    if command in ("groups", "members", "team", "profile"):
+        return await redirect(c, ROUTES[command])
+    section = BAND_SHORTCUTS.get(command)
+    if not section or not args:
+        return None
+    return Response(
+        c.t("onboarding_in_app"),
+        workspace_button(
+            c.miniapp_public_base_url, c.bot_username, c.language, section, UUID(args.split()[0])
+        ),
+    )
+
+
 async def setup(c: Controller, *, personal: bool, refresh: bool = False) -> Response:
-    ticket = await entry(c.store, c.user, c.chat_id, c.chat_title, personal=personal)
+    ticket = await entry(
+        c.store, c.user, c.chat_id, c.chat_title, personal=personal, owner=c.chat_owner_id
+    )
     if not personal and not refresh and json.loads(ticket.command).get("prompt_id"):
         return Response("", deferred=True)
     return Response(
@@ -99,23 +125,31 @@ async def join(c: Controller, group: Group) -> Response:
     )
 
 
-def band_card(group: Group, base_url: str, username: str) -> Response:
+def band_card(group: Group, base_url: str, username: str, *, created: bool = False) -> Response:
     return Response(
-        tr(group.language, "onboarding_connected", name=group.name),
-        workspace_button(base_url, username, group.language, "band", group.id)
-        + workspace_button(base_url, username, group.language, "join", group.id),
+        tr(
+            group.language,
+            "onboarding_created" if created else "onboarding_connected",
+            name=group.name,
+        ),
+        workspace_button(base_url, username, group.language, "join", group.id),
     )
 
 
-def owner_review(c: Controller, request: Confirmation, name: str) -> Response:
+def owner_review(c: Controller, request: Confirmation, name: str, owner: str = "") -> Response:
+    roles = json.loads(request.command).get("roles", "")
     return Response(
         c.t(
             "onboarding_owner_review",
             name=name,
             initiator=c.user.display_name or c.user.username or "—",
-        ),
+        )
+        + ("\n\n" + c.t("onboarding_roles", roles=", ".join(roles.splitlines())) if roles else "")
+        + "\n\n"
+        + (owner + ", " if owner else "")
+        + c.t("onboarding_confirm"),
         [
-            (c.t("group_creation_yes"), f"group_create_yes {request.id.hex}"),
-            (c.t("group_creation_cancel"), f"group_create_cancel {request.id.hex}"),
+            (c.t("onboarding_confirm_yes"), f"group_create_yes {request.id.hex}"),
+            (c.t("onboarding_confirm_no"), f"group_create_cancel {request.id.hex}"),
         ],
     )

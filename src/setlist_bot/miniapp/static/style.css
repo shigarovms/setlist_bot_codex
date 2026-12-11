@@ -1188,3 +1188,53 @@ pre {
 }
 .approved-setlist span { color: #207b43; font-weight: 750; }
 :root[data-theme="dark"] .approved-setlist span { color: #78dba1; }
+
+/* Band onboarding: shared tap targets in sheets and full pages. */
+#workspace-home .first-steps .new-band {
+  background: #187747;
+  color: #fff;
+  border-color: transparent;
+  font-weight: 600;
+}
+.first-steps h2 { margin-block: 8px 12px; text-align: center; }
+.first-steps + nav { margin-block-start: var(--section-gap); }
+.onboarding-roles, .import-fields:has(.onboarding-roles) > button { inline-size: 100%; }
+.role-chips { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-block: 10px 14px; }
+.role-chips button {
+  flex: 1 1 100px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.role-chips button[aria-pressed="true"] {
+  color: var(--button);
+  background: color-mix(in srgb, var(--button) 13%, var(--panel));
+  border-color: var(--button);
+}
+.role-chips button[aria-pressed="true"]::after { content: " ✓"; }
+.onboarding-roles legend { font-weight: 600; }
+.onboarding-roles textarea { margin-block-start: 6px; min-block-size: 48px; }
+.invite-options, .home-invites, .application-card, .application-card > a, .recipient-preview:not(:empty) {
+  display: grid;
+  gap: var(--control-gap);
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.invite-options small, .onboarding-roles small, .application-card small { color: var(--hint); }
+.invite-options small { margin-block-end: 12px; }
+.invite-options > *, .application-status > button { inline-size: 100%; min-inline-size: 0; }
+.application-card, .application-status:not(:empty) {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 14px;
+  margin-block: var(--control-gap);
+}
+.application-card :is(h2,p,.toolbar), .application-status h2 { margin: 0; }
+.application-card > a { text-decoration: none; }
+.application-card > a strong { font-size: 19px; }
+.application-status > button { margin-block: 8px; }
+.application-status + form[hidden], .application-status[hidden], .recipient-preview:empty { display: none; }

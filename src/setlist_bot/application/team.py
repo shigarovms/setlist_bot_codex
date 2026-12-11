@@ -41,8 +41,10 @@ class Team:
         if not names:
             return member
         if member.requested_roles and set(member.requested_roles) == set(names):
+            already = member.status == "active"
             await self.groups.decide_member(group_id, member.id, True, member.version)
-            await self.notice(member, "team_joined")
+            if already:
+                await self.notice(member, "team_joined")
             return member
         if member.invitation and member.invitation.get("roles") == names:
             try:
@@ -51,6 +53,11 @@ class Team:
             except AppError:
                 pass
         member.version += 1
+        if member.review_messages:
+            from setlist_bot.application.join_requests import queue_review
+
+            await queue_review(self.store, member, "superseded")
+        member.join_outcome = None
         member.invitation = {
             "roles": names,
             "sender_id": str(self.user.id),
@@ -125,6 +132,10 @@ class Team:
             member.status = "pending" if member.requested_roles else "left"
         member.invitation = None
         member.version += 1
+        if member.status == "pending":
+            from setlist_bot.application.join_requests import queue_review
+
+            await queue_review(self.store, member)
         await queue_member_board(self.store, member.group_id, ensure=True)
         await self.notice(
             member, "team_joined" if accept else "team_declined", recipient=UUID(data["sender_id"])
@@ -141,6 +152,10 @@ class Team:
         member.version += 1
         if member.status == "invited":
             member.status = "pending" if member.requested_roles else "left"
+        if member.status == "pending":
+            from setlist_bot.application.join_requests import queue_review
+
+            await queue_review(self.store, member)
         await self.notice(member, "team_withdrawn")
         return member
 
@@ -172,6 +187,7 @@ class Team:
         member = await self.store.get(Membership, identifier, lock=True)
         require(member.version == expected, "input_expired")
         member.status, member.role = "left", "member"
+        member.join_outcome = None
         member.invitation, member.requested_roles = None, None
         member.version += 1
         for contact in await self.store.find(

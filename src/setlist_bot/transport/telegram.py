@@ -9,7 +9,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest, TelegramNotFound
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramNotFound
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -1183,6 +1183,13 @@ def make_router(processor: Processor, username: str, *, diagnostics: bool = Fals
             "kicked",
         ) or event.new_chat_member.status not in ("member", "administrator"):
             return
+        owner_id = None
+        if processor.miniapp_public_base_url:
+            try:
+                admins = await bot.get_chat_administrators(event.chat.id)
+                owner_id = next((m.user.id for m in admins if m.status == "creator"), None)
+            except (TelegramBadRequest, TelegramForbiddenError):
+                pass
         async with delivery_lock(event.chat.id):
             response = await processor.process(
                 event_update.update_id,
@@ -1192,6 +1199,7 @@ def make_router(processor: Processor, username: str, *, diagnostics: bool = Fals
                 private=False,
                 is_callback=True,
                 chat_title=event.chat.title or "",
+                chat_owner_id=owner_id,
                 display_name=event.from_user.full_name,
                 sender_username=event.from_user.username or "",
             )
@@ -1256,9 +1264,10 @@ def make_router(processor: Processor, username: str, *, diagnostics: bool = Fals
             return
         chat_admin = False
         chat_owner_id = None
-        if (
-            head.split("@", 1)[0].casefold() in ("/new_band", "/group", "/chat_transfer")
-            and not private
+        command = head.split("@", 1)[0].casefold()
+        if not private and (
+            command in ("/new_band", "/group", "/chat_transfer")
+            or (command == "/start" and processor.miniapp_public_base_url)
         ):
             administrators = await bot.get_chat_administrators(message.chat.id)
             chat_admin = any(member.user.id == message.from_user.id for member in administrators)

@@ -11,6 +11,23 @@ function button(text, handler) {
   return node;
 }
 
+export function confirmAction(question, action, language) {
+  const panel = el("dialog", "", { class: "shared-tools", "aria-label": question });
+  const actions = el("div", "", { class: "toolbar" });
+  const cancel = button(language === "ru" ? "Отмена" : "Cancel", () => panel.close());
+  const confirm = button(action, () => panel.close("yes"));
+  confirm.className = "destructive";
+  actions.append(cancel, confirm);
+  panel.append(el("p", question), actions);
+  document.body.append(panel);
+  const answer = new Promise(resolve => panel.addEventListener("close", () => {
+    panel.remove();
+    resolve(panel.returnValue === "yes");
+  }, { once: true }));
+  panel.showModal();
+  return answer;
+}
+
 export async function pollRequest(attempt, operation, isCurrent) {
   let result = attempt.receipt ? await attempt.api("catalog_status", { request: attempt.receipt })
     : await attempt.api(operation, attempt.payload, "POST");

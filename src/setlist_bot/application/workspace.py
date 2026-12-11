@@ -42,14 +42,30 @@ class Workspace:
         self.store, self.user = store, user
 
     async def bands(self) -> dict[str, Any]:
-        memberships = await self.store.find(Membership, user_id=self.user.id, status="active")
+        memberships = await self.store.find(Membership, user_id=self.user.id)
+        by_group = {row.group_id: row for row in memberships}
         groups = await self.store.get_many(Group, {member.group_id for member in memberships})
         return {
             "language": self.user.language,
+            "applications": [
+                {
+                    "id": str(g.id),
+                    "name": g.name,
+                    "version": m.version,
+                    "status": "pending"
+                    if m.status == "pending"
+                    else "approved"
+                    if m.join_outcome
+                    else "rejected",
+                }
+                for g in groups
+                if not g.deleted_at
+                and ((m := by_group[g.id]).status == "pending" or m.join_outcome is not None)
+            ],
             "bands": [
                 {"id": str(group.id), "name": group.name}
                 for group in sorted(groups, key=lambda row: (row.name.casefold(), row.id))
-                if group.deleted_at is None
+                if group.deleted_at is None and by_group[group.id].status == "active"
             ],
         }
 

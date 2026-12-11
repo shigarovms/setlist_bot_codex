@@ -157,6 +157,7 @@ table(
 table(
     e.Group,
     "groups",
+    col("join_token", Uuid, nullable=True, unique=True),
     col("setlist_style", String(10), server_default="article"),
     col("admins_only_suggestions", Boolean, server_default="false"),
     col("owner_id", Uuid, ForeignKey("users.id"), nullable=True),
@@ -175,6 +176,8 @@ table(
     e.Membership,
     "memberships",
     col("invitation", JSONB(none_as_null=True), nullable=True),
+    col("join_outcome", Boolean, nullable=True),
+    col("review_messages", JSONB, server_default=text("'{}'::jsonb")),
     col("requested_roles", JSONB(none_as_null=True), nullable=True),
     col("version", Integer, server_default="0"),
     tenant(),

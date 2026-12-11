@@ -34,6 +34,9 @@ class WorkspaceInbox:
         invitations = (await WorkspaceTeam(self.store, self.user).inbox())["invitations"]
         result = [
             {
+                "sender": row["sender"],
+                "version": row["version"],
+                "roles": row["roles"],
                 "kind": "roles" if row["already_member"] else "team_invite",
                 "band": row["band"],
                 "id": row["id"],
@@ -117,6 +120,9 @@ class WorkspaceInbox:
                             "band_id": str(group.id),
                             "id": str(member.id),
                             "page": index // INBOX_PAGE,
+                            "version": member.version,
+                            "roles": member.requested_roles or [],
+                            "username": people[member.user_id].username,
                             "subject": person_name(people[member.user_id], member),
                         }
                     )

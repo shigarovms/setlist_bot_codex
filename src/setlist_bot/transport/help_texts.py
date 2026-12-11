@@ -179,10 +179,11 @@ HELP_TEXTS = {
 WORKSPACE_HELP = {
     "ru": {
         "start": (
-            "Откройте «Мои коллективы». Если вас пригласили, откройте приглашение. "
-            "Чтобы подать заявку, нажмите «Вступить в коллектив» в сообщении бота "
-            "в чате коллектива. Чтобы подключить новый коллектив, выберите чат через "
-            "«Подключить коллектив». Его владелец подтверждает подключение."
+            "В «Моих коллективах» примите личное приглашение, если оно уже есть. "
+            "Чтобы подать заявку, нажмите «Открыть коллектив» в общем чате или перейдите "
+            "по ссылке администратора и выберите роли. Чтобы создать свой коллектив, "
+            "нажмите «＋ Создать коллектив» и выберите чат в Telegram. Если вы владелец "
+            "чата, достаточно отправить форму. Иначе владелец подтвердит создание в чате."
         ),
         "events": (
             "Выберите коллектив и откройте предстоящие или прошедшие выступления. "
@@ -200,7 +201,9 @@ WORKSPACE_HELP = {
             "PDF доступен из утверждённого сет-листа."
         ),
         "team": (
-            "Роли и права доступны в «Постоянной команде» коллектива. Приглашения в команду "
+            "В «Постоянной команде» администратор может пригласить через чат, по ссылке "
+            "или по @username. Свою заявку можно изменить или отозвать в «Моих коллективах». "
+            "Приглашения в команду "
             "и приглашения на выступления находятся в отдельных разделах. В «Моём расписании» "
             "можно ответить на приглашение и запросить подмену."
         ),
@@ -212,9 +215,11 @@ WORKSPACE_HELP = {
     },
     "en": {
         "start": (
-            "Open My bands. If you have an invitation, open it there. To apply, choose "
-            "Join the band in the bot’s message in the band chat. To connect a new band, "
-            "choose Connect a band and select a chat. Its owner confirms the connection."
+            "Accept an invitation in My bands if you have one. To apply, choose Open band "
+            "in the group chat or follow the administrator’s link and select your roles. "
+            "To create a band, choose ＋ Create a band and select a Telegram chat. "
+            "If you own the chat, submit the form to create the band. Otherwise the owner "
+            "confirms the request in the chat."
         ),
         "events": (
             "Choose a band and view upcoming or past performances. Admins can create a "
@@ -230,7 +235,8 @@ WORKSPACE_HELP = {
             "from an approved setlist."
         ),
         "team": (
-            "Find band roles and permissions in Permanent team. Team and performance "
+            "Admins can invite people by chat, link or @username in Permanent team. "
+            "Edit or withdraw your application in My bands. Team and performance "
             "invitations appear in separate sections. In My schedule you can "
             "respond to invitations and request a substitute."
         ),

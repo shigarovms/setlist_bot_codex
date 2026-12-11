@@ -8,7 +8,7 @@ import { showTiming, timingHeading, timingLabel } from "./workspace-timing.js";
 import { performanceAction, performanceLabel } from "./workspace-performances.js";
 import { bandSettingsTitle, showBandSettings } from "./workspace-band-settings.js";
 import { bandDeleteButton, bandTrashTitle, showBandTrash } from "./workspace-band-trash.js";
-import { teamLabel, teamView } from "./workspace-team.js";
+import { teamLabel, teamView, quickDecision } from "./workspace-team.js";
 import { showStaffDirectory, staffingLabel } from "./workspace-staffing.js";
 import { rosterLabel, showRoster } from "./workspace-roster.js";
 import { gigLabel, showGigs } from "./workspace-gigs.js";
@@ -27,10 +27,14 @@ const copy = withBotLabels("workspace", {
     restricted: "Черновики доступны администраторам коллектива.",
     previous: "Назад", next: "Дальше", retry: "Повторить", loading: "Загрузка…",
     auth: "Откройте приложение через бота в Telegram.",
-    joinBand: "Как вступить",
-    joinBandHelp: "Нажмите «Вступить в коллектив» в сообщении бота в чате коллектива и укажите свои роли. Администратор рассмотрит заявку.",
+    joinBand: "Присоединиться к коллективу", startHere: "С чего хотите начать?",
+    connectHelp: "Для работы setListBot нужен общий Telegram-чат вашего коллектива. Выберите существующий чат или создайте новый в Telegram и добавьте туда бота. Владелец чата подтверждает создание коллектива, а вы получаете права администратора.",
+    createBand: "＋ Создать коллектив", chooseChat: "Выбрать чат в Telegram", invited: "Вас приглашают в коллектив",
+    pendingJoin: "Заявка на рассмотрении", approvedJoin: "Заявка одобрена", rejectedJoin: "Заявка отклонена. Свяжитесь с администратором коллектива.",
+    started: "✓ Коллектив создан", gettingStarted: "Начало работы",
+    joinBandHelp: "В общем чате нажмите «Открыть коллектив» или откройте ссылку от администратора и укажите свои роли. Если вас уже пригласили, откройте приглашение ниже.",
     openInvitation: "Открыть приглашение", addFirstSongs: "Добавить песни", inviteFirstMembers: "Пригласить участников",
-    pasteTable: "Вставить таблицу", setup: "Подключить коллектив",
+    pasteTable: "Вставить таблицу", setup: "Создание коллектива",
     telegramChat: "Действия в Telegram",
     chatActionsHelp: "Уборку можно открыть и прямо в чате коллектива из «Опций» в карточке сет-листа.",
     login: "Войти через Telegram", logout: "Выйти", openBot: "Открыть бота",
@@ -61,10 +65,14 @@ const copy = withBotLabels("workspace", {
     restricted: "Drafts are available to band admins.",
     previous: "Previous", next: "Next", retry: "Try again", loading: "Loading…",
     auth: "Open the app from the bot in Telegram.",
-    joinBand: "How to join",
-    joinBandHelp: "Tap Join the band in the bot’s message in the band chat and choose your roles. An admin will review your request.",
+    joinBand: "Join a band", startHere: "What would you like to do?",
+    connectHelp: "Choose an existing Telegram group or create one and add the bot. The chat owner confirms band creation and you get administrator access.",
+    createBand: "＋ Create a band", chooseChat: "Choose a Telegram chat", invited: "Band invitation",
+    pendingJoin: "Application under review", approvedJoin: "Application approved", rejectedJoin: "Application declined. Contact the band administrator.",
+    started: "✓ Band created", gettingStarted: "Getting started",
+    joinBandHelp: "Tap Open band in the group chat or follow the link from an administrator and choose your roles. Already invited? Open your invitations below.",
     openInvitation: "Open invitation", addFirstSongs: "Add songs", inviteFirstMembers: "Invite members",
-    pasteTable: "Paste a table", setup: "Connect a band",
+    pasteTable: "Paste a table", setup: "Create a band",
     telegramChat: "Telegram chat actions",
     chatActionsHelp: "You can also open cleanup from Options on a setlist card in the band's chat.",
     login: "Sign in with Telegram", logout: "Sign out", openBot: "Open the bot",
@@ -176,6 +184,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   const past = workspaceParams.get("past") === "1" ? "1" : "0";
   const page = Number(workspaceParams.get("page")) || 0;
   const view = workspaceParams.get("view");
+  const connecting = !band && view === "connect";
   const onboarding = !band && view === "onboarding";
   const onboardingScope = workspaceParams.has("entry")
     ? { entry: workspaceParams.get("entry") } : { band: workspaceParams.get("join") };
@@ -265,7 +274,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (repertoire) return song || proposals || importing || music
       ? [t("toSongs"), repertoireList()] : [t("performances"), bandUrl(band)];
     if (band && past === "1") return [t("performances"), bandUrl(band)];
-    if (band || inbox || allInbox || help || bandTrash || onboarding) return [t("bands"), homeUrl()];
+    if (band || inbox || allInbox || help || bandTrash || onboarding || connecting) return [t("bands"), homeUrl()];
     return profile ? [t("back"), homeUrl()] : null;
   }
   function showBack() {
@@ -378,7 +387,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       }
       language = data.language === "en" ? "en" : "ru";
       document.documentElement.lang = language;
-      title.textContent = onboarding ? data.band || t("setup")
+      title.textContent = connecting ? t("setup") : onboarding ? data.band || t("setup")
         : data.performance && view === "performance"
         ? data.performance.title || t("performance")
         : band || gigInvitation ? data.band : gigs ? gigLabel(language, "title")
@@ -386,10 +395,14 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
           : help ? helpTitle(language) : bandTrash ? bandTrashTitle(language) : t("bands");
       status.textContent = "";
       showBack();
-      if (onboarding) {
+      if (connecting) {
+        const choices = element("div", "", { class: "workspace-nav workspace-options" });
+        choices.append(element("p", t("connectHelp")), telegramLink(t("chooseChat"), data.connect_url));
+        content.append(choices);
+      } else if (onboarding) {
         onboardingView({
           root: content, data, api, scope: onboardingScope, requestId: onboardingRequest, refresh: load,
-          goBand: id => location.replace(bandUrl(id)),
+          home: homeUrl(), goBand: (id, created) => location.replace(bandUrl(id) + (created ? "&created=1" : "")),
           goInvite: id => location.replace(`${inboxUrl()}&focus=team-${encodeURIComponent(id)}`),
           onRequest: id => {
             onboardingRequest = id;
@@ -402,7 +415,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         });
       }
       else if (allInbox) {
-        showInbox({ root: content, data, language, dateText, href: inboxDestination });
+        showInbox({ root: content, data, language, dateText, href: inboxDestination, decision });
       }
       else if (gigs) await showPersonalGigs(data);
       else if (profile) {
@@ -495,19 +508,63 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       content.append(retry);
     }
   }
+  function decision(row) {
+    let opening;
+    const request = async (operation, payload, method) => {
+      opening ??= row.kind === "join" ? api("open_repertoire", { band: row.band_id }, "POST")
+        : api("open_team_membership", { membership: row.id }, "POST");
+      const { session } = await opening;
+      return api(operation, { ...payload, session }, method);
+    };
+    return quickDecision({ row, language, api: request, refresh: load, status: text => { status.textContent = text; } });
+  }
+  function applicationCard(row) {
+    const item = element("li", "", { class: "application-card" });
+    if (row.status === "pending") {
+      const link = element("a", "", { href: bandUrl() + "&view=onboarding&join=" + encodeURIComponent(row.id) });
+      link.append(element("strong", row.name), element("small", "🟠 " + t("pendingJoin")));
+      item.append(link);
+    } else {
+      const close = element("button", t("close"), { type: "button" });
+      const request = crypto.randomUUID();
+      close.onclick = async () => {
+        close.disabled = true;
+        try {
+          let result = await api("onboarding_action", { request, action: "dismiss", band: row.id, version: row.version }, "POST");
+          for (let i = 0; i < 12 && result.status === "queued"; i++) {
+            await new Promise(resolve => setTimeout(resolve, 800));
+            result = await api("onboarding_status", { request: result.request });
+          }
+          if (result.status === "home") item.remove();
+          else status.textContent = result.message || t("pending");
+        } catch (error) { status.textContent = error.message; }
+        finally { close.disabled = false; }
+      };
+      item.append(element("p", row.name + " · " + (row.status === "approved" ? "✓ " + t("approvedJoin") : t("rejectedJoin"))), close);
+    }
+    return item;
+  }
   function showHome(data) {
     const nav = element("nav", "", { class: "workspace-nav" });
     const incoming = element("a", inboxLabel(language), { href: allInboxUrl() });
     void api("inbox").then(result => {
       if (!incoming.isConnected) return;
       withCount(incoming, result.personal.length + result.admin.length);
-      const invitation = result.personal.find(row => ["team_invite", "gig"].includes(row.kind));
-      if (invitation) {
-        const link = element("a", t("openInvitation"), { href: inboxDestination(invitation), class: "primary" });
-        const section = element("div", "", { class: "workspace-nav workspace-options" });
-        section.append(element("p", [invitation.band, invitation.title || invitation.subject].filter(Boolean).join(" · ")), link);
-        content.prepend(section);
+      const highlights = element("div", "", { class: "home-invites" });
+      for (const row of result.personal.filter(row => row.kind === "team_invite")) {
+        const section = element("section", "", { class: "application-card" });
+        section.append(element("small", t("invited") + " · " + row.sender), element("h2", row.band),
+          element("p", row.roles.join(", ")), decision(row));
+        highlights.append(section);
       }
+      const gig = result.personal.find(row => row.kind === "gig");
+      if (gig) {
+        const section = element("section", "", { class: "workspace-nav workspace-options" });
+        section.append(element("p", [gig.band, gig.title].filter(Boolean).join(" · ")),
+          element("a", t("openInvitation"), { href: inboxDestination(gig), class: "primary" }));
+        highlights.append(section);
+      }
+      if (highlights.childElementCount) content.prepend(highlights);
     }).catch(() => {});
     nav.append(element("a", gigLabel(language, "title"), { href: gigsUrl() }), incoming);
     const actions = [
@@ -522,7 +579,9 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     close.addEventListener("click", () => joinInfo.close());
     joinInfo.append(element("h2", t("joinBand")), element("p", t("joinBandHelp")),
       element("a", teamLabel(language, "inbox"), { href: inboxUrl() }), close);
-    const connect = telegramLink(t("setup"), data.connect_url);
+    const connect = element("a", t("createBand"), { href: bandUrl() + "&view=connect" });
+    const states = element("ul", "", { class: "workspace-list application-list" });
+    for (const row of data.applications ?? []) states.append(applicationCard(row));
     const list = element("ul", "", { class: "workspace-list band-list", "data-name-font": "loading" });
     for (const row of data.bands) {
       const item = element("li", "");
@@ -531,14 +590,19 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       item.append(link);
       list.append(item);
     }
-    content.append(nav, list, joinInfo);
-    if (data.bands.length) actions.push(connect, join);
-    else {
-      const onboarding = element("div", "", { class: "workspace-nav" });
-      onboarding.append(connect, join);
-      content.append(onboarding);
-      status.textContent = t("noBands");
+    if (states.childElementCount) content.append(states);
+    if (data.bands.length) {
+      content.append(nav, list);
+      actions.push(connect, join);
     }
+    else {
+      const onboarding = element("div", "", { class: "workspace-nav workspace-options first-steps" });
+      connect.classList.add("new-band");
+      nav.classList.add("workspace-options");
+      onboarding.append(element("h2", t("startHere")), connect, join);
+      content.append(onboarding, nav);
+    }
+    content.append(joinInfo);
     header.append(actionsMenu(t("menu"), ...actions));
     void bandFont.then(font => { list.dataset.nameFont = font; });
   }
@@ -684,7 +748,13 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       ...(data.admin ? [element("a", performanceLabel(language, "trash"),
         { href: `${bandUrl(band, past)}&view=performance-trash` })] : []),
     ));
-    content.append(element("h2", t(pastPage ? "past" : "events")));
+    const starting = data.admin && !pastPage && !data.performances.length && data.onboarding?.add_songs && data.onboarding?.invite;
+    if (workspaceParams.get("created") === "1") {
+      status.textContent = t("started");
+      workspaceParams.delete("created");
+      history.replaceState(history.state, "", "?" + workspaceParams);
+    }
+    content.append(element("h2", t(starting ? "gettingStarted" : pastPage ? "past" : "events")));
     if (!pastPage && data.admin) {
       const create = managePerformance("create");
       content.append(create);
@@ -706,7 +776,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         assigned.append(element("a", event.label, { href: `${bandUrl(band)}&view=timing&performance=${event.id}&assigned=1` }));
       content.append(assigned);
     }
-    if (!data.performances.length) status.textContent = t("noPerformances");
+    if (!starting && !data.performances.length && !status.textContent) status.textContent = t("noPerformances");
     const list = element("ul", "", { class: "workspace-list" });
     for (const row of data.performances) {
       const item = element("li", "");

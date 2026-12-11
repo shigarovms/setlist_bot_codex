@@ -287,10 +287,27 @@ class Controller:
                 return await redirect(self, "help", message="onboarding_help")
             if command == "start" and not args:
                 if self.private:
-                    return await redirect(self, "home", message="onboarding_welcome")
+                    response = await redirect(self, "home", message="onboarding_welcome")
+                    from setlist_bot.transport.team import invitation as team_invitation
+
+                    for member in await self.store.find(Membership, user_id=self.user.id):
+                        if member.invitation:
+                            try:
+                                response.deliveries.append(
+                                    (self.chat_id, await team_invitation(self, member))
+                                )
+                            except AppError as exc:
+                                if exc.code != "input_expired":
+                                    raise
+                    return response
                 return await self.execute("on_added")
             if route := ROUTES.get(args if command == "start" else command):
                 return await redirect(self, route)
+        if self.workspace_enabled:
+            from setlist_bot.transport.onboarding import legacy_shortcut
+
+            if shortcut := await legacy_shortcut(self, command, args):
+                return shortcut
         if command in ("profile", "pf_go") or command == "start" and args == "profile":
             from setlist_bot.transport.profiles import begin
             from setlist_bot.transport.profiles import handle as profile_handle
@@ -305,6 +322,10 @@ class Controller:
             from setlist_bot.transport.performance_timing import handle as timing_handle
 
             return await timing_handle(self, command, UUID(args))
+        if command.startswith("ja_"):
+            from setlist_bot.transport.join_reviews import decide
+
+            return await decide(self, command, args)
         if command.startswith("tm_"):
             from setlist_bot.transport.team import handle as team_handle
 
@@ -838,7 +859,7 @@ class Controller:
                         self.t("onboarding_choose_chat"),
                         [
                             (
-                                self.t("connect_band"),
+                                self.t("onboarding_create"),
                                 f"https://t.me/{self.bot_username}?startgroup=connect_band",
                             )
                         ],
@@ -961,12 +982,34 @@ class Controller:
             context.group_id, context.concert_id = concert.group_id, concert.id
             context.observed_version, context.selected_song_id = None, None
             return await self._show(context, prefer_approved=True)
+        if self.workspace_enabled and command == "register":
+            from setlist_bot.transport.onboarding import redirect
+
+            if self.private:
+                return await redirect(self, "home")
+            if not await self.store.exists(ChatBinding, chat_id=self.chat_id):
+                from setlist_bot.transport.onboarding import setup
+
+                welcome = await setup(self, personal=True)
+                welcome.text = self.t("onboarding_first")
+                return welcome
         context = await self.groups.context(self.chat_id, self.private)
         if command == "use_group":
             require(self.private, "private_only")
             group = await self.groups.access(UUID(args))
             context.group_id, context.concert_id, context.observed_version = group.id, None, None
             context.selected_song_id = None
+            if self.workspace_enabled:
+                return Response(
+                    self.t("selected", name=group.name),
+                    workspace_button(
+                        self.miniapp_public_base_url,
+                        self.bot_username,
+                        self.language,
+                        "join",
+                        group.id,
+                    ),
+                )
             own_member = (
                 await self.store.find(Membership, group_id=group.id, user_id=self.user.id)
             )[0]
@@ -2721,7 +2764,7 @@ class Controller:
     async def _created_group(self, group: Group) -> Response:
         from setlist_bot.application.member_boards import queue_member_board
 
-        await queue_member_board(self.store, group.id, ensure=True)
+        await queue_member_board(self.store, group.id, ensure=True, created=self.workspace_enabled)
         if self.workspace_enabled:
             from setlist_bot.transport.onboarding import band_card
 
@@ -2729,7 +2772,9 @@ class Controller:
                 return Response("", deferred=True)
             (board,) = await self.store.find(MemberBoard, group_id=group.id)
             board.message_ids = [self.source_message_id]
-            response = band_card(group, self.miniapp_public_base_url, self.bot_username)
+            response = band_card(
+                group, self.miniapp_public_base_url, self.bot_username, created=True
+            )
             response.edit_message_ids = board.message_ids
             return response
         from setlist_bot.transport.music_search import methods

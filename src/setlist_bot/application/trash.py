@@ -46,6 +46,7 @@ class Trash:
         group = await self.groups.access(group_id, admin=True)
         require(await self.group_fingerprint(group_id) == fingerprint, "delete_changed")
         group.deleted_at = e.now()
+        group.join_token = None
         group.lifecycle_version += 1
         bindings = await self.store.find(e.ChatBinding, group_id=group_id)
         for binding in bindings:

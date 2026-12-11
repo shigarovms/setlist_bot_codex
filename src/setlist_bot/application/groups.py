@@ -218,6 +218,7 @@ class Groups:
             else:
                 return await Team(self.store, self.user).respond(member.id, member.version, True)
         if member.requested_roles != roles:
+            member.join_outcome = None
             member.invitation = None
             if member.status in ("left", "invited"):
                 member.status = "pending"
@@ -229,12 +230,13 @@ class Groups:
         self, group_id: UUID, membership_id: UUID, approve: bool, expected: int | None = None
     ) -> None:
         await self.access(group_id, admin=True)
-        membership = await self.store.get(Membership, membership_id)
+        membership = await self.store.get(Membership, membership_id, lock=True)
         require(membership.group_id == group_id, "not_found")
+        joining = membership.status == "pending" and membership.requested_roles is not None
         require(
             membership.status == "pending" or membership.requested_roles is not None, "already_done"
         )
-        if membership.requested_roles is not None:
+        if membership.requested_roles is not None or expected is not None:
             require(expected == membership.version, "input_expired")
         if approve:
             membership.status = "active"
@@ -255,6 +257,13 @@ class Groups:
             membership.requested_roles = None
             membership.status = "invited" if membership.invitation else "left"
             membership.version += 1
+        if joining:
+            from setlist_bot.application.join_requests import applicant_result, queue_review
+
+            await queue_review(
+                self.store, membership, "approved" if approve else "rejected", self.user.id
+            )
+            await applicant_result(self.store, membership, approve)
         await self.store.flush()
         await queue_member_board(self.store, group_id)
 

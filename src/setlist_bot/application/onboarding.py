@@ -31,6 +31,7 @@ async def entry(
     *,
     group_id: UUID | None = None,
     personal: bool = False,
+    owner: int | None = None,
 ) -> Confirmation:
     require(chat_id < 0, "group_only")
     candidates = await store.find(Confirmation, chat_id=chat_id)
@@ -38,6 +39,8 @@ async def entry(
         for row in candidates:
             data = json.loads(row.command)
             if data.get("kind") == ENTRY and not data["personal"] and row.expires_at > now():
+                if owner is not None and data.get("owner") != owner:
+                    row.command = json.dumps({**data, "owner": owner})
                 return row
     row = Confirmation(
         user_id=user.id,
@@ -47,6 +50,7 @@ async def entry(
             {
                 "kind": ENTRY,
                 "title": title[:200],
+                "owner": owner,
                 "personal": personal,
                 "band": str(group_id) if group_id else None,
             }
@@ -54,6 +58,25 @@ async def entry(
     )
     store.add(row)
     return row
+
+
+async def role_choices(store: Store, user: User, group_id: UUID | None = None) -> list[str]:
+    common = (
+        "Вокал",
+        "Гитара",
+        "Бас-гитара",
+        "Клавишные",
+        "Ударные",
+        "Звук",
+        "Свет",
+        "Тур-менеджер",
+    )
+    if user.language == "en":
+        common = ("Vocals", "Guitar", "Bass", "Keys", "Drums", "Sound", "Lighting", "Tour manager")
+    roles = await store.find(StaffRole, group_id=group_id) if group_id else []
+    return list(dict.fromkeys([*user.profile.get("roles", []), *common, *(r.name for r in roles)]))[
+        :24
+    ]
 
 
 class Onboarding:
@@ -64,8 +87,17 @@ class Onboarding:
         self, *, token: UUID | None, band: UUID | None
     ) -> tuple[int, Group | None, dict[str, Any]]:
         require(bool(token) != bool(band), "input")
+        group: Group | None
         proof: dict[str, Any] = {}
         if token:
+            links = await self.store.find(Group, join_token=token)
+            if links:
+                group = links[0]
+                require(group.deleted_at is None, "input_expired")
+                bindings = await self.store.find(ChatBinding, group_id=group.id)
+                require(bool(bindings), "input_expired")
+                return bindings[0].chat_id, group, {"share": True}
+            require(await self.store.exists(Confirmation, id=token), "onboarding_expired")
             row = await self.store.get(Confirmation, token)
             proof = json.loads(row.command)
             require(
@@ -91,8 +123,16 @@ class Onboarding:
     async def view(self, *, token: UUID | None, band: UUID | None) -> dict[str, Any]:
         _, group, proof = await self.target(token=token, band=band)
         result: dict[str, Any] = {"language": self.user.language}
+        preferred = self.user.profile.get("roles") or []
         if group is None:
-            return {**result, "state": "setup", "title": proof["title"]}
+            return {
+                **result,
+                "state": "setup",
+                "title": proof["title"],
+                "owner": proof.get("owner") == self.user.telegram_id,
+                "roles": await role_choices(self.store, self.user),
+                "preferred": preferred,
+            }
         result.update(band=group.name, band_id=str(group.id))
         memberships = await self.store.find(Membership, group_id=group.id, user_id=self.user.id)
         if memberships:
@@ -108,16 +148,20 @@ class Onboarding:
                 else:
                     return {**result, "state": "invited", "membership": str(member.id)}
             if member.status == "pending":
-                return {**result, "state": "requested"}
-        common = ("Вокал", "Гитара", "Бас-гитара", "Клавишные", "Ударные", "Звук", "Свет")
-        if self.user.language == "en":
-            common = ("Vocals", "Guitar", "Bass", "Keys", "Drums", "Sound", "Lighting")
-        roles = await self.store.find(StaffRole, group_id=group.id)
+                return {
+                    **result,
+                    "state": "requested",
+                    "version": member.version,
+                    "roles": await role_choices(self.store, self.user, group.id),
+                    "preferred": member.requested_roles or [],
+                    "name": member.musical_role or self.user.display_name,
+                }
         return {
             **result,
             "state": "join",
             "name": self.user.profile.get("name") or self.user.display_name or self.user.username,
-            "roles": list(dict.fromkeys([*(r.name for r in roles), *common]))[:20],
+            "roles": await role_choices(self.store, self.user, group.id),
+            "preferred": preferred,
         }
 
     async def status(self, identifier: UUID) -> dict[str, Any]:
@@ -143,11 +187,26 @@ class Onboarding:
         band = UUID(body["band"]) if body.get("band") else None
         chat_id, group, _ = await self.target(token=token, band=band)
         action, name, roles = body.get("action"), body.get("name"), body.get("roles", "")
-        require(action == ("join" if group else "setup"), "input")
+        if action in ("edit", "withdraw", "dismiss"):
+            require(group is not None and type(body.get("version")) is int, "input")
+            assert group
+            rows = await self.store.find(Membership, user_id=self.user.id, group_id=group.id)
+            require(bool(rows) and rows[0].version == body["version"], "input_expired")
+            if action == "dismiss":
+                require(rows[0].join_outcome is not None, "input_expired")
+            else:
+                require(rows[0].status == "pending", "input_expired")
+            name = rows[0].musical_role or self.user.display_name or "—"
+        else:
+            require(action == ("join" if group else "setup"), "input")
         if not isinstance(name, str) or not 0 < len(name.strip()) <= 200:
             raise AppError("group_name")
         if not isinstance(roles, str) or len(roles) > 4000:
             raise AppError("input")
+        if action in ("join", "edit") or (action == "setup" and roles.strip()):
+            from setlist_bot.application.role_dictionary import RoleDictionary
+
+            roles = "\n".join((await RoleDictionary(self.store).index()).local_names(roles))
         previous = await self.store.find(Confirmation, user_id=self.user.id, chat_id=chat_id)
         for row in previous:
             data = json.loads(row.command)
@@ -170,6 +229,7 @@ class Onboarding:
                         "onboarding": True,
                         "status": "queued",
                         "action": action,
+                        "version": body.get("version"),
                         "entry": str(token) if token else None,
                         "band": str(group.id) if group else None,
                         "name": name.strip(),

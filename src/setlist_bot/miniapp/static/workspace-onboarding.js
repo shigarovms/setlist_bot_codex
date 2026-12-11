@@ -1,17 +1,19 @@
+import { confirmAction } from "./workspace-request-dialog.js";
+
 const copy = {
   ru: {
-    setup: "Подключить коллектив", join: "Вступить в коллектив",
-    review: "Подтвердите подключение в чате коллектива. Это может сделать его владелец.",
+    setup: "Создание коллектива", join: "Вступить в коллектив",
+    review: "Запрос отправлен в чат. Владелец чата должен подтвердить создание коллектива.",
     requested: "Заявка на рассмотрении. Администратор коллектива подтвердит вступление.",
     cancelled: "Подключение отменено.", expired: "Срок запроса истёк.",
     waiting: "Проверяем запрос…", check: "Проверить статус",
     name: "Имя в коллективе", title: "Название коллектива",
     roles: "Роли в коллективе", other: "Своя роль", apply: "Отправить заявку",
     rolesRequired: "Выберите или укажите хотя бы одну роль.",
-    allow: "Получать личные уведомления", allowed: "Личные уведомления включены.",
+    allow: "Получать уведомления в Telegram", allowed: "Личные уведомления включены.",
   },
   en: {
-    setup: "Connect a band", join: "Join the band",
+    setup: "Create a band", join: "Join the band",
     review: "The Telegram chat owner can confirm the connection in the band chat.",
     requested: "Application under review. A band administrator will confirm membership.",
     cancelled: "The connection was cancelled.", expired: "The request expired.",
@@ -45,57 +47,84 @@ export function notificationButton(language) {
   return button;
 }
 
-export function onboardingView({ root, data, api, scope, requestId, onRequest, refresh, goBand, goInvite }) {
-  const t = copy[data.language];
+export function rolePicker(language, choices, selected = [], id = "onboard-other", optional = false) {
+  const ru = language === "ru";
+  const root = el("fieldset", "", { class: "onboarding-roles" });
+  root.append(el("legend", ru ? "Ваши роли в коллективе" : "Your roles in the band"),
+    el("small", optional ? (ru ? "Необязательно. Можно выбрать несколько." : "Optional. Choose any that apply.")
+      : (ru ? "Можно выбрать несколько." : "Choose any that apply.")));
+  const chips = el("div", "", { class: "role-chips" });
+  const toggles = [...new Set([...selected, ...choices])].map(role => {
+    const item = el("button", role, { type: "button", "aria-pressed": String(selected.includes(role)) });
+    item.addEventListener("click", () => item.setAttribute("aria-pressed", String(item.getAttribute("aria-pressed") !== "true")));
+    chips.append(item);
+    return item;
+  });
+  const other = el("textarea", "", { id, rows: "1", maxlength: "4000",
+    placeholder: ru ? "Например, звукорежиссёр FOH" : "For example, FOH engineer" });
+  root.append(chips, el("label", ru ? "Другая роль" : "Other role", { for: id }), other);
+  return { root, value: () => [...toggles.filter(item => item.getAttribute("aria-pressed") === "true")
+    .map(item => item.textContent), other.value.trim()].filter(Boolean).join("\n") };
+}
+
+export function onboardingView({ root, data, api, scope, requestId, onRequest, refresh, goBand, goInvite, home }) {
+  const t = copy[data.language], ru = data.language === "ru";
+  if (data.state === "member") { goBand(data.band_id); return; }
+  if (data.state === "invited") { goInvite(data.membership); return; }
+  const setup = data.state === "setup", requested = data.state === "requested";
   const status = el("p", "", { role: "status" });
   const check = el("button", t.check, { type: "button", hidden: "" });
   const form = el("form", "", { class: "import-fields" });
-  let pending = requestId, busy = false, tries = 0;
-  if (data.state === "member") { goBand(data.band_id); return; }
-  if (data.state === "invited") { goInvite(data.membership); return; }
-  root.append(status, check);
-  if (data.state === "requested") {
-    status.textContent = t.requested;
-    const notifications = notificationButton(data.language);
-    if (notifications) root.append(notifications);
-    check.hidden = false;
-    check.addEventListener("click", refresh);
-    return;
-  }
-  const setup = data.state === "setup";
   const name = el("input", "", { id: "onboard-name", maxlength: "200", required: "" });
-  name.value = setup ? data.title : data.name;
-  form.append(el("label", setup ? t.title : t.name, { for: name.id }), name);
-  const roles = [];
-  const other = el("input", "", { id: "onboard-other", maxlength: "200" });
-  if (!setup) {
-    const choices = el("fieldset", "", { class: "onboarding-roles" });
-    choices.append(el("legend", t.roles));
-    for (const role of data.roles) {
-      const option = el("input", "", { type: "checkbox", value: role });
-      roles.push(option);
-      const label = el("label");
-      label.append(option, role);
-      choices.append(label);
-    }
-    form.append(choices, el("label", t.other, { for: other.id }), other);
+  name.value = (setup ? data.title : data.name) || "";
+  const picker = rolePicker(data.language, data.roles, data.preferred, "onboard-other", setup);
+  const submit = el("button", requested ? (ru ? "Сохранить роли" : "Save roles") : !setup ? t.apply
+    : data.owner ? (ru ? "Создать коллектив" : "Create band")
+      : (ru ? "Отправить на подтверждение" : "Request approval"), { type: "submit", class: "primary" });
+  const summary = el("div", "", { class: "application-status" });
+  let pending = requestId, busy = false, tries = 0, timer;
+  if (requested) {
+    summary.append(el("h2", ru ? "✓ Заявка отправлена" : "✓ Application submitted"),
+      el("p", data.preferred.join(", ")), el("p", ru
+        ? "Администратор рассмотрит вашу заявку. Решение появится в «Моих коллективах» и в личном чате, если уведомления доступны."
+        : "An administrator will review your application. Check My bands or your Telegram messages for the decision."));
+    const notifications = notificationButton(data.language);
+    if (notifications) summary.append(notifications);
+    const actions = el("div", "", { class: "workspace-nav" });
+    const edit = el("button", ru ? "Изменить роли" : "Edit roles", { type: "button" });
+    const cancel = el("button", ru ? "Отозвать заявку" : "Withdraw application", { type: "button", class: "destructive" });
+    const back = el("button", ru ? "Отмена" : "Cancel", { type: "button" });
+    edit.onclick = () => { summary.hidden = true; form.hidden = false; };
+    back.onclick = refresh;
+    cancel.onclick = async () => {
+      const question = ru ? "Отозвать заявку в «" + data.band + "»?" : "Withdraw your application to " + data.band + "?";
+      if (await confirmAction(question, ru ? "Отозвать" : "Withdraw", data.language)) send("withdraw");
+    };
+    actions.append(edit, cancel);
+    summary.append(actions);
+    form.append(picker.root, submit, back);
+    form.hidden = true;
+    check.hidden = false;
+  } else {
+    form.append(el("label", setup ? t.title : ru ? "Как вас представить коллективу?" : "Your name in the band", { for: name.id }), name, picker.root, submit);
   }
-  const submit = el("button", setup ? t.setup : t.apply, { type: "submit", class: "primary" });
-  form.append(submit);
-  root.insertBefore(form, status);
-  check.addEventListener("click", poll);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
+  root.append(summary, form, status, check);
+  check.onclick = () => pending ? poll() : refresh();
+  form.onsubmit = event => { event.preventDefault(); send(setup ? "setup" : requested ? "edit" : "join"); };
+  if (pending) poll();
+
+  async function send(action) {
     if (busy) return;
-    const selected = [...roles.filter(role => role.checked).map(role => role.value), other.value.trim()]
-      .filter(Boolean).join("\n");
-    if (!setup && !selected) { status.textContent = t.rolesRequired; return; }
-    busy = submit.disabled = true;
+    const roles = picker.value();
+    if (!roles && ["edit", "join"].includes(action)) { status.textContent = t.rolesRequired; return; }
+    if (roles.split(/[,;\n]/).some(role => role.trim().length > 100)) {
+      status.textContent = ru ? "Укажите до 100 символов на роль." : "Use up to 100 characters per role."; return;
+    }
+    submit.disabled = busy = true;
     pending ??= crypto.randomUUID();
     status.textContent = t.waiting;
     try {
-      const result = await api("onboarding_action", { ...scope, request: pending,
-        action: setup ? "setup" : "join", name: name.value, roles: selected }, "POST");
+      const result = await api("onboarding_action", { ...scope, request: pending, action, name: name.value, roles, version: data.version }, "POST");
       pending = result.request ?? pending;
       onRequest(pending);
       tries = 0;
@@ -105,34 +134,36 @@ export function onboardingView({ root, data, api, scope, requestId, onRequest, r
       status.textContent = error.message;
       submit.disabled = false;
     } finally { busy = false; }
-  });
-  if (pending) void poll();
+  }
 
   async function poll() {
     if (busy || !pending || !form.isConnected) return;
     busy = true;
-    try {
-      show(await api("onboarding_status", { request: pending }));
-    } catch (error) {
-      status.textContent = error.message;
-      check.hidden = false;
-    } finally { busy = false; }
+    try { show(await api("onboarding_status", { request: pending })); }
+    catch (error) { status.textContent = error.message; check.hidden = false; }
+    finally { busy = false; }
   }
 
   function show(result) {
-    if (result.status === "completed") { goBand(result.band); return; }
-    if (["requested", "invited", "member"].includes(result.status)) { void refresh(); return; }
+    clearTimeout(timer);
+    if (!form.isConnected) return;
+    if (result.status === "completed") { goBand(result.band, true); return; }
+    if (result.status === "home") { location.replace(home); return; }
+    if (["requested", "invited", "member"].includes(result.status)) {
+      onRequest(null); void refresh(); return;
+    }
     if (["failed", "expired", "cancelled"].includes(result.status)) {
       status.textContent = result.message || t[result.status];
       pending = null;
       onRequest(null);
-      form.hidden = submit.disabled = false;
-      check.hidden = true;
+      form.hidden = summary.hidden = submit.disabled = false;
+      form.hidden = requested;
+      check.hidden = !requested;
       return;
     }
-    form.hidden = true;
+    form.hidden = summary.hidden = true;
     status.textContent = result.status === "review" ? t.review : t.waiting;
     check.hidden = false;
-    if (++tries <= 20) setTimeout(poll, 1800);
+    if (++tries <= 20) timer = setTimeout(poll, 1800);
   }
 }

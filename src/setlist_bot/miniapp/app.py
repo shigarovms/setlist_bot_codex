@@ -458,11 +458,11 @@ async def api(request: web.Request) -> web.Response:
                 page = int(payload.get("page", "0"))
                 if not 0 <= page <= 10000:
                     raise ValueError("Invalid page")
-                return web.json_response(
-                    await WorkspaceTeam(uow.store, user).view(
-                        UUID(payload["band"]), page, PAGE_SIZE, own_only=payload.get("roles") == "1"
-                    )
+                team_view = await WorkspaceTeam(uow.store, user).view(
+                    UUID(payload["band"]), page, PAGE_SIZE, own_only=payload.get("roles") == "1"
                 )
+                team_view["bot_username"] = settings.bot_username
+                return web.json_response(team_view)
             if operation == "team_contact" and request.method == "GET":
                 return web.json_response(
                     await WorkspaceTeam(uow.store, user).contact(

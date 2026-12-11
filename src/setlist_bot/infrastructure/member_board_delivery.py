@@ -3,7 +3,7 @@
 import os
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 
 from setlist_bot.domain.entities import (
     ChatBinding,
@@ -44,7 +44,18 @@ async def deliver_members(bot: Bot, uow: PostgresUnitOfWork, event: Outbox) -> b
         runtime = await uow.store.find(RuntimeStatus, component="bot")
         username = runtime[0].details.get("bot_username", "") if runtime else ""
         if username:
-            return await finish_board(bot, event, board, band_card(group, base_url, username))
+            created = bool(event.payload.get("created"))
+            result = await finish_board(
+                bot, event, board, band_card(group, base_url, username, created=created)
+            )
+            if result and created and board.message_ids:
+                try:
+                    await bot.pin_chat_message(
+                        board.chat_id, board.message_ids[0], disable_notification=True
+                    )
+                except TelegramAPIError:
+                    pass
+            return result
     members = await uow.store.find(Membership, group_id=group.id, status="active")
     users = {u.id: u for u in await uow.store.get_many(User, {m.user_id for m in members})}
     roles = {r.id: r.name for r in await uow.store.find(StaffRole, group_id=group.id)}

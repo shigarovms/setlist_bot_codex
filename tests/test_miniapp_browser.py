@@ -1913,16 +1913,51 @@ async def browser_manage_performance(browser, engine, group_id, origin):
 
 
 async def browser_team(browser, engine, group_id, origin):
+    from setlist_bot.domain.entities import User, now
+
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={group_id}"})
     await browser.click_menu("Постоянная команда")
     await browser.click_named("#workspace-content button", "+ Добавить участников")
+    await browser.assert_button_text_fits()
+    await browser.click_named("dialog[open] button", "Пригласить по ссылке")
+    await process_catalog_request(engine)
+    await browser.wait(
+        "document.querySelector('dialog[open] input[readonly]')"
+        "?.value.includes('?startapp=ws_joinchat_')"
+    )
+    await browser.assert_button_text_fits()
+    await browser.click_named("dialog[open] button", "Обновить ссылку")
+    await browser.click_named("dialog[open] button", "Отмена")
+    await browser.wait("document.querySelectorAll('dialog[open]').length === 1")
+    await browser.click_named("dialog[open] button", "Закрыть")
+    await browser.click_named("#workspace-content button", "+ Добавить участников")
+    await browser.click_named("dialog[open] button", "Пригласить по @username")
     await browser.js("""
         document.getElementById('team-recipient').value = '3';
+        document.getElementById('team-recipient').dispatchEvent(new Event('input'));
         document.getElementById('team-roles-input').value = 'Световик';
     """)
-    await browser.click_named("dialog[open] button", "Предпросмотр")
     await browser.wait("!!document.querySelector('dialog[open] a.profile-link[href$=\"id=3\"]')")
-    await browser.click_named("dialog[open] button", "+ Добавить участников")
+    await browser.js("""
+        const field = document.getElementById('team-recipient');
+        field.value = '@unknown_account';
+        field.dispatchEvent(new Event('input'));
+    """)
+    await browser.wait("!!document.querySelector('.recipient-preview button')")
+    assert await browser.js(
+        "document.querySelector('#team-recipient').form.querySelector('button[type=submit]').disabled"
+    )
+    async with PostgresUnitOfWork(engine) as uow:
+        (person,) = await uow.store.find(User, telegram_id=3)
+        person.username, person.username_seen_at = "light_artist", now()
+    await browser.js("""
+        document.getElementById('team-recipient').value = '@light_artist';
+        document.getElementById('team-recipient').dispatchEvent(new Event('input'));
+    """)
+    await browser.wait(
+        "document.querySelector('.recipient-preview')?.innerText.includes('@light_artist')"
+    )
+    await browser.click_named("dialog[open] button", "Отправить приглашение")
     await process_catalog_request(engine)
     await browser.wait(
         "document.querySelector('#workspace-content')?.innerText.includes('Световик')"
@@ -1934,16 +1969,16 @@ async def browser_team(browser, engine, group_id, origin):
         },
     )
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
-    await browser.wait(
-        "document.getElementById('workspace-status')?.textContent === 'У вас пока нет коллективов.'"
-    )
+    await browser.wait("document.querySelector('.home-invites')?.innerText.includes('Световик')")
     await browser.js("document.querySelector('a[href*=\"view=inbox\"]').click()")
     await browser.click_named("#workspace-content a", "Приглашение в коллектив")
     await browser.wait(
         "document.querySelector('#workspace-content')?.innerText.includes('Световик')"
     )
-    await browser.click_named("#workspace-content button", "Вступить в коллектив")
-    await browser.click_named("dialog[open] button", "Подтвердить")
+    await browser.click_named("#workspace-content button", "Отклонить")
+    await browser.click_named("dialog[open] button", "Отмена")
+    await browser.click_named("#workspace-content button", "Принять")
+    assert not await browser.js("document.querySelector('dialog[open]') !== null")
     await process_catalog_request(engine)
     await browser.wait(
         "document.querySelector('#workspace-content')?.innerText"
@@ -2079,10 +2114,7 @@ async def browser_guest_gig(browser, engine, world, origin):
     )
     try:
         await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
-        await browser.wait(
-            "document.getElementById('workspace-status')?.textContent "
-            "=== 'У вас пока нет коллективов.'"
-        )
+        await browser.wait("!!document.querySelector('.first-steps .new-band')")
         await browser.click_named("#workspace-content a", "Моё расписание")
         await browser.wait("!!document.querySelector('#workspace-content [href*=invitations]')")
         await browser.js("document.querySelector('#workspace-content [href*=invitations]').click()")
@@ -2414,6 +2446,11 @@ async def browser_onboarding(browser, engine, actor, origin):
         },
     )
     await browser.wait("document.querySelector('#onboard-name')?.value === 'Репетиции'")
+    await browser.click_named(".role-chips button", "Тур-менеджер")
+    assert await browser.js(
+        """[...document.querySelectorAll('.role-chips [aria-pressed="true"]')]
+            .some(item => item.textContent === 'Тур-менеджер')"""
+    )
     await browser.assert_button_text_fits()
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={band.id}"})
     await browser.wait(
@@ -2437,13 +2474,15 @@ async def browser_help(browser, engine, actor, origin):
     async with PostgresUnitOfWork(engine) as uow:
         await Support(uow.store, actor).configure(-900, "shigarovms")
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
+    await browser.click_menu("＋ Создать коллектив")
     await browser.wait("!!document.querySelector('a[href$=\"?startgroup=connect_band\"]')")
     await browser.js("window.Telegram.WebApp.openTelegramLink = url => { window.chatLink = url; }")
-    await browser.click_menu("Подключить коллектив")
+    await browser.click_named("#workspace-content a", "Выбрать чат в Telegram")
     assert await browser.js("window.chatLink.endsWith('?startgroup=connect_band')")
-    await browser.click_menu("Как вступить")
+    await browser.click_back("Мои коллективы")
+    await browser.click_menu("Присоединиться к коллективу")
     assert await browser.js(
-        "document.querySelector('dialog[open] p')?.textContent.includes('Вступить в коллектив')"
+        "document.querySelector('dialog[open] p')?.textContent.includes('Открыть коллектив')"
     )
     await browser.js("document.querySelector('dialog[open]').close()")
     await browser.click_menu("Справка и поддержка")

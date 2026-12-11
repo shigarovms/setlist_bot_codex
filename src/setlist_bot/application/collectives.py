@@ -67,6 +67,14 @@ class Collectives:
                 Membership(group_id=group.id, user_id=initiator.id, role="admin", status="active")
             )
         if data.get("onboarding"):
+            await self.store.flush()
+            if data.get("roles"):
+                from setlist_bot.application.staffing import Staffing
+
+                staff = Staffing(self.store, self.user)
+                for name in data["roles"].splitlines():
+                    role = await staff.role(group.id, name)
+                    await staff.set_permanent(group.id, role.id, initiator.id)
             if entry_id := data.get("entry"):
                 for entry in await self.store.find(
                     Confirmation, id=UUID(entry_id), chat_id=self.chat_id

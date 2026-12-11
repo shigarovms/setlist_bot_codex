@@ -24,8 +24,7 @@ export function workspaceLaunch(start = "") {
   const [, section, band, performance, target] = match;
   if (!performance) {
     if (section === "setup" || section === "joinchat") return { view: "onboarding", entry: uuid(band) };
-    if (section === "join") return { view: "onboarding", join: uuid(band) };
-    if (section === "band") return { band };
+    if (section === "join" || section === "band") return { view: "onboarding", join: uuid(band) };
     if (section === "team") return { band, view: "team" };
     if (section === "create") return { band, create: "1" };
     if (section === "addsongs") return { band, view: "repertoire" };

@@ -35,8 +35,18 @@ async def invitation(c: Controller, member: Membership) -> Response:
         ],
     )
     if c.miniapp_public_base_url:
+        if member.status != "active":
+            sender = await c.groups.name(group.id, UUID(member.invitation["sender_id"]))
+            response.text = c.t(
+                "onboarding_invitation",
+                sender=sender,
+                name=group.name,
+                roles="\n".join("• " + r for r in member.invitation["roles"]),
+            )
+            response.buttons[0] = (c.t("onboarding_invite_accept"), response.buttons[0][1])
+            response.buttons[1] = (c.t("onboarding_no"), response.buttons[1][1])
         key = "miniapp_team_invitation"
-        response.buttons.append((c.t("miniapp_team_invitation"), key))
+        response.buttons.append((c.t("onboarding_invite_open"), key))
         response.web_apps[key] = (
             c.miniapp_public_base_url.rstrip("/")
             + f"/miniapp/?workspace=1&view=team-inbox&focus=team-{member.id}"
@@ -164,7 +174,13 @@ async def handle(c: Controller, command: str, args: str) -> Response:
     version = int(fields[1])
     if command in ("tm_yes", "tm_no"):
         require(c.private, "private_only")
+        joining = member.status != "active" and command == "tm_yes"
         member = await service.respond(member.id, version, command == "tm_yes")
+        if joining and c.workspace_enabled:
+            from setlist_bot.transport.join_reviews import outcome
+
+            member.join_outcome = True
+            return await outcome(c, member, True)
         group = await c.store.get(Group, member.group_id)
         return Response(
             group.name

@@ -17,6 +17,7 @@ test("Telegram shortcuts select only supported Mini App screens and exact record
   const uuid = "30303030-3030-3030-3030-303030303030";
   assert.deepEqual(workspaceLaunch("ws_home"), { home: "1" });
   assert.deepEqual(workspaceLaunch(`ws_setup_${target}`), { view: "onboarding", entry: uuid });
+  assert.deepEqual(workspaceLaunch(`ws_band_${target}`), { view: "onboarding", join: uuid });
   assert.deepEqual(workspaceLaunch(`ws_join_${target}`), { view: "onboarding", join: uuid });
   assert.deepEqual(workspaceLaunch(`ws_joinchat_${target}`), { view: "onboarding", entry: uuid });
   assert.deepEqual(workspaceLaunch(`ws_song_${band}_${target}`), { band, view: "repertoire", song: uuid });

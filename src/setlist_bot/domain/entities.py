@@ -28,6 +28,7 @@ class User(Entity):
 
 @dataclass(kw_only=True)
 class Group(Entity):
+    join_token: UUID | None = None
     setlist_style: str = "article"
     admins_only_suggestions: bool = False
     owner_id: UUID | None = None
@@ -43,6 +44,8 @@ class Group(Entity):
 
 @dataclass(kw_only=True)
 class Membership(Entity):
+    join_outcome: bool | None = None
+    review_messages: dict[str, int] = field(default_factory=dict)
     invitation: dict[str, Any] | None = None
     requested_roles: list[str] | None = None
     version: int = 0

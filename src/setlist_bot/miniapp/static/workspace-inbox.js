@@ -44,15 +44,22 @@ function element(tag, text, attributes = {}) {
   return node;
 }
 
-export function showInbox({ root, data, language, dateText, href }) {
+export function showInbox({ root, data, language, dateText, href, decision }) {
   const t = words[language];
   for (const section of ["personal", "admin"]) {
     if (!data[section].length) continue;
     const list = element("ul", "", { class: "workspace-list" });
     for (const row of data[section]) {
       const item = element("li", "");
-      const metadata = [row.band, row.title, row.date ? dateText(row.date) : "", row.subject].filter(Boolean);
+      const metadata = [row.band, row.sender, row.title, row.date ? dateText(row.date) : "", row.subject].filter(Boolean);
       item.append(element("a", t[row.kind], { href: href(row) }), element("p", metadata.join(" · ")));
+      if (["join", "team_invite", "roles"].includes(row.kind)) {
+        if (row.kind === "join") {
+          if (row.username && row.subject !== "@" + row.username) item.lastChild.append(" (@" + row.username + ")");
+          if (row.roles.length) item.append(element("p", row.roles.join(", ")));
+        }
+        item.append(decision(row));
+      }
       list.append(item);
     }
     root.append(element("h2", t[section]), list);

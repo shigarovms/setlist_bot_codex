@@ -7,7 +7,12 @@ from setlist_bot.domain.entities import ChatBinding, Group, MemberBoard, Outbox
 
 
 async def queue_member_board(
-    store: Store, group_id: UUID, *, ensure: bool = False, coalesce: bool = True
+    store: Store,
+    group_id: UUID,
+    *,
+    ensure: bool = False,
+    coalesce: bool = True,
+    created: bool = False,
 ) -> None:
     group = await store.get(Group, group_id)
     if group.deleted_at is not None:
@@ -40,6 +45,7 @@ async def queue_member_board(
                 group_id=group_id,
                 chat_id=board.chat_id,
                 support_kind="members",
+                payload={"created": True} if created else {},
                 text="Обновление участников коллектива",
             )
         )
