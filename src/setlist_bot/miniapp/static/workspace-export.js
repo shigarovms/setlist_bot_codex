@@ -2,39 +2,39 @@ import { withBotLabels } from "./bot-labels.js";
 const words = withBotLabels("workspace-export", {
   ru: {
     language: "Язык", audience: "Для кого",
-    font: "Шрифт", size: "Размер, pt", align: "Выравнивание",
-    mode: "Подбор оформления", fixed: "Размер шрифта", fit: "Количество страниц",
-    automatic: "Автоматически", autoHint: "Очистите поле для автоматического подбора.",
+    font: "Шрифт", size: "Размер шрифта", align: "Выравнивание",
+    mode: "Подбор оформления", fixed: "Вручную", fit: "Автоформат",
+    automatic: "Авто", pages: "Страниц", reset: "Подобрать для сцены",
+    fewer: "На страницу меньше", more: "На страницу больше",
     readable: "Подходит для чтения со сцены.",
     invalidPages: "Укажите целое число страниц.", counting: "Считаем страницы…",
     pageCount: count => `Страниц: ${count}`,
-    chosenSize: size => `Размер шрифта: ${size} pt`,
     minimumPages: count => `При минимальном кегле получится ${count} стр.`,
-    small: "Текст может быть мелким на сцене.", very_small: "Текст может быть очень мелким на сцене.",
-    recommended: count => `Для чтения со сцены рекомендуем ${count} стр.`,
-    left: "По левому краю", center: "По центру",
-    settings: "Сохранить оформление", download: "Скачать PDF", send: "Отправить в личный чат",
+    small: "Текст может быть мелковат для чтения с пола.", very_small: "Текст может быть слишком мелким для чтения с пола.",
+    recommended: (size, count) => `Для сцены попробуйте ${size} pt на ${count} стр.`,
+    left: "Слева", center: "По центру",
+    download: "Скачать PDF", send: "Отправить в личный чат",
     downloadMusicians: "Скачать PDF для музыкантов", downloadLights: "Скачать PDF для световика",
-    waiting: "Запрос обрабатывается…", ready: "PDF готовы к скачиванию.", saved: "Оформление сохранено.",
+    waiting: "Запрос обрабатывается…", ready: "PDF готовы к скачиванию.",
     sent: "PDF отправлены в личный чат с ботом.",
     retry: "Проверить результат",
   },
   en: {
     language: "Language", audience: "Audience",
-    font: "Font", size: "Size, pt", align: "Alignment",
-    mode: "Sizing", fixed: "Font size", fit: "Page count",
-    automatic: "Automatic", autoHint: "Clear the field to fit automatically.",
+    font: "Font", size: "Font size", align: "Alignment",
+    mode: "Sizing", fixed: "Manual", fit: "Auto fit",
+    automatic: "Auto", pages: "Pages", reset: "Fit for stage",
+    fewer: "One fewer page", more: "One more page",
     readable: "Suitable for reading on stage.",
     invalidPages: "Enter a whole number of pages.", counting: "Counting pages…",
     pageCount: count => `Pages: ${count}`,
-    chosenSize: size => `Font size: ${size} pt`,
     minimumPages: count => `The smallest font still needs ${count} pages.`,
-    small: "Text may be small on stage.", very_small: "Text may be very small on stage.",
-    recommended: count => `Recommended for reading on stage: ${count} pages.`,
+    small: "Text on the floor may be hard to read while standing.", very_small: "Text on the floor may be very hard to read while standing.",
+    recommended: (size, count) => `For the stage, try ${size} pt on ${count} ${count === 1 ? "page" : "pages"}.`,
     left: "Left", center: "Center",
-    settings: "Save appearance", download: "Download PDF", send: "Send to private chat",
+    download: "Download PDF", send: "Send to private chat",
     downloadMusicians: "Download musician PDF", downloadLights: "Download lighting PDF",
-    waiting: "Processing your request…", ready: "The PDFs are ready to download.", saved: "Appearance saved.",
+    waiting: "Processing your request…", ready: "The PDFs are ready to download.",
     sent: "The bot sent the PDFs to your private chat.",
     retry: "Check result",
   },
@@ -53,7 +53,9 @@ function select(container, id, label, choices, selected) {
   const node = el("select", "", { id });
   for (const [value, name] of choices) node.append(el("option", name, { value }));
   node.value = selected;
-  container.append(el("label", label, { for: id }), node);
+  const row = el("div", "", { class: "pdf-field" });
+  row.append(el("label", label, { for: id }), node);
+  container.append(row);
   return node;
 }
 
@@ -61,54 +63,108 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
   const t = words[language];
   const font = select(container, `${prefix}-font`, t.font,
     Object.entries(options.fonts), options.settings.font);
-  const mode = select(container, `${prefix}-mode`, t.mode,
-    [["size", t.fixed], ["pages", t.fit]], options.settings.pages ? "pages" : "size");
-  const manual = el("div", "", { class: "import-fields" });
-  const fitted = el("div", "", { class: "import-fields" });
-  const sizes = Array.from({ length: 17 }, (_, index) => [String(index + 24), String(index + 24)]);
-  const size = select(manual, `${prefix}-size`, t.size, sizes, String(options.settings.size));
-  const pages = el("input", "", { id: `${prefix}-pages`, type: "number", inputmode: "numeric",
-    min: "1", max: String(options.max_pages ?? 200), step: "1",
-    placeholder: t.automatic, "aria-describedby": `${prefix}-auto-hint` });
+  const mode = el("div", "", { class: "pdf-mode", id: prefix + "-mode", role: "group", "aria-label": t.mode });
+  const manual = el("div", "", { class: "pdf-manual" });
+  const fitted = el("div", "", { class: "pdf-field" });
+  const sizes = Array.from({ length: 29 }, (_, index) => [String(index + 12), (index + 12) + " pt"]);
+  const size = select(manual, prefix + "-size", t.size, sizes, String(options.settings.size));
+  const pages = el("input", "", { id: prefix + "-pages", type: "number", inputmode: "numeric",
+    min: "1", max: String(options.max_pages ?? 200), step: "1", placeholder: t.automatic });
   let automatic = typeof options.settings.pages !== "number";
+  let suggestedPages = null;
+  let suggestedSize = null;
+  let manualChosen = !options.settings.pages;
   if (!automatic) pages.value = options.settings.pages;
-  pages.addEventListener("input", () => { automatic = !pages.value && !pages.validity.badInput; });
-  fitted.append(el("label", t.fit, { for: pages.id }), pages,
-    el("small", t.autoHint, { id: `${prefix}-auto-hint` }));
-  container.append(manual, fitted);
-  const align = select(container, `${prefix}-align`, t.align,
+  const stepper = el("div", "", { class: "pdf-stepper" });
+  const reset = el("button", t.reset, { class: "pdf-reset", type: "button" });
+  const decrease = stepButton(-1, "−", t.fewer);
+  const increase = stepButton(1, "+", t.more);
+  stepper.append(decrease, pages, increase);
+  fitted.append(el("label", t.pages, { for: pages.id }), stepper);
+  for (const [value, title] of [["pages", t.fit], ["size", t.fixed]]) {
+    const button = el("button", title, { type: "button", value });
+    button.addEventListener("click", () => {
+      if (mode.dataset.mode === value) return;
+      setMode(value);
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    mode.append(button);
+  }
+  container.append(mode, manual, fitted, reset);
+  const align = select(container, prefix + "-align", t.align,
     [["left", t.left], ["center", t.center]], options.settings.align);
-  mode.addEventListener("change", updateMode);
-  updateMode();
+  pages.addEventListener("input", () => {
+    automatic = !pages.value && !pages.validity.badInput;
+    updateSteps();
+  });
+  pages.addEventListener("blur", () => {
+    if (automatic && suggestedPages) pages.value = suggestedPages;
+    updateSteps();
+  });
+  reset.addEventListener("click", () => {
+    pages.value = "";
+    pages.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  setMode(options.settings.pages ? "pages" : "size");
+
+  function stepButton(delta, text, label) {
+    const button = el("button", text, { type: "button", "aria-label": label });
+    button.addEventListener("click", () => {
+      const current = pages.valueAsNumber || suggestedPages || 1;
+      pages.value = Math.min(Number(pages.max), Math.max(1, Math.round(current) + delta));
+      pages.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    return button;
+  }
+  function updateSteps() {
+    decrease.disabled = (pages.valueAsNumber || suggestedPages || 1) <= 1;
+    increase.disabled = pages.valueAsNumber >= Number(pages.max);
+    reset.hidden = fitted.hidden || automatic;
+  }
+  function setMode(value) {
+    mode.dataset.mode = value;
+    for (const button of mode.children)
+      button.setAttribute("aria-pressed", String(button.value === value));
+    manual.hidden = value === "pages";
+    if (!manual.hidden && !manualChosen) {
+      if (suggestedSize) size.value = String(suggestedSize);
+      manualChosen = true;
+    }
+    fitted.hidden = pages.disabled = !manual.hidden;
+    updateSteps();
+  }
   function read() {
     const appearance = { font: font.value, size: Number(size.value), align: align.value };
-    if (mode.value === "size") return appearance;
+    if (mode.dataset.mode === "size") return appearance;
     if (automatic) return { ...appearance, pages: "auto" };
     if (!pages.checkValidity()) return null;
     return { ...appearance, pages: pages.valueAsNumber };
   }
-  return { read, showPages: count => { if (automatic && count) pages.value = count; } };
-  function updateMode() {
-    manual.hidden = mode.value === "pages";
-    fitted.hidden = pages.disabled = !manual.hidden;
+  function showPages(count, fontSize) {
+    if (count && fontSize) suggestedSize = fontSize;
+    if (!automatic || !count) return;
+    suggestedPages = count;
+    if (document.activeElement !== pages) pages.value = count;
+    updateSteps();
   }
+  return { read, showPages };
 }
 
 export function mountPdfExport({ root, dialog, message, options, language, version, revision, request }) {
   const t = words[language];
-  const fields = el("fieldset", "", { class: "import-fields" });
-  const controls = el("div", "", { class: "toolbar" });
-  const appearance = el("details", "");
-  appearance.append(el("summary", t.options));
+  const fields = el("fieldset", "", { class: "pdf-form" });
+  const controls = el("div", "", { class: "toolbar pdf-actions" });
+  const appearance = el("div", "", { class: "pdf-appearance" });
   const downloads = el("div", "", { class: "toolbar workspace-pdf-downloads" });
   const check = el("button", t.retry, { hidden: "", type: "button" });
   const urls = [];
   let pending = null, working = false;
 
+  const audience = select(fields, "workspace-pdf-audience", t.audience,
+    [["musicians", t.musicians], ["lights", t.lights], ["all", t.all]], options.audience ?? "musicians");
+  fields.append(appearance);
   const pdfLanguage = select(fields, "workspace-pdf-language", t.language,
     [["ru", "Русский"], ["en", "English"]], options.language);
-  const audience = select(fields, "workspace-pdf-audience", t.audience,
-    [["musicians", t.musicians], ["lights", t.lights], ["all", t.all]], "musicians");
   const { read: readAppearance, showPages } = pdfAppearanceFields(appearance, options, language);
   const pagePreview = el("div", "", { class: "pdf-page-preview", role: "status" });
   let previewTimer, previewSerial = 0;
@@ -116,13 +172,6 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     const settings = audience.value === "lights" ? options.settings : readAppearance();
     return settings && { audience: audience.value, language: pdfLanguage.value, version, revision, settings };
   }
-  const save = el("button", t.settings, { type: "button" });
-  save.addEventListener("click", () => {
-    const settings = readAppearance();
-    if (settings) begin({ action: "settings", settings });
-    else message.textContent = t.invalidPages;
-  });
-  appearance.append(save);
   const methods = window.Telegram?.WebApp?.initData ? ["telegram", "download"] : ["download", "telegram"];
   for (const [index, delivery] of methods.entries()) {
     const button = el("button", t[delivery === "telegram" ? "send" : "download"],
@@ -134,7 +183,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     });
     controls.append(button);
   }
-  fields.append(appearance, pagePreview, controls);
+  fields.append(pagePreview, controls);
   root.append(fields, check, downloads);
 
   function clearFiles() {
@@ -146,13 +195,14 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     previewSerial++;
     clearFiles();
   }, { once: true });
-  for (const node of [pdfLanguage, audience, appearance]) node.addEventListener("change", () => {
+  function selectionChanged() {
     clearFiles();
     message.textContent = "";
     schedulePreview();
-  });
+  }
+  for (const node of [pdfLanguage, audience, appearance]) node.addEventListener("change", selectionChanged);
   appearance.addEventListener("input", event => {
-    if (event.target.type === "number") schedulePreview();
+    if (event.target.type === "number") selectionChanged();
   });
   check.addEventListener("click", process);
   schedulePreview();
@@ -163,24 +213,25 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     appearance.hidden = audience.value === "lights";
     const current = selection();
     pagePreview.textContent = current ? t.counting : t.invalidPages;
+    for (const button of controls.children) button.disabled = !current;
     if (!current) return;
     previewTimer = setTimeout(async () => {
       if (!dialog.open || !pagePreview.isConnected) return;
       try {
         const result = await request("export_preview", current, "POST");
         if (serial !== previewSerial || !dialog.open || !pagePreview.isConnected) return;
-        showPages(result.target_pages);
+        showPages(result.target_pages, result.font_size);
         pagePreview.replaceChildren();
         for (const [target, count] of Object.entries(result.page_counts)) {
           const label = current.audience === "all" ? `${t[target]} · ` : "";
-          pagePreview.append(el("p", label + t.pageCount(count)));
+          const size = target === "musicians" ? " · " + result.font_size + " pt" : "";
+          pagePreview.append(el("p", label + t.pageCount(count) + size, { class: "pdf-count" }));
         }
-        if (result.font_size) pagePreview.append(el("p", t.chosenSize(result.font_size)));
-        if (result.page_counts.musicians > result.target_pages)
+        if (result.target_pages && result.page_counts.musicians > result.target_pages)
           pagePreview.append(el("p", t.minimumPages(result.page_counts.musicians)));
         if (result.legibility) pagePreview.append(
           el("p", t[result.legibility], { class: "pdf-stage-warning" }),
-          el("p", t.recommended(result.recommended_pages)),
+          el("p", t.recommended(result.recommended_size, result.recommended_pages)),
         );
         else if (result.font_size) pagePreview.append(el("p", t.readable));
       } catch (error) {
@@ -228,7 +279,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
         }
         message.textContent = t.ready;
         if (files.length === 1) downloads.firstElementChild.click();
-      } else message.textContent = t.saved;
+      }
       pending = null;
     } catch (error) {
       if (!pending?.receipt && error.data && !["busy", "unavailable"].includes(error.data.error)) pending = null;

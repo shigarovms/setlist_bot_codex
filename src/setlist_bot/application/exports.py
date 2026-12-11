@@ -22,11 +22,11 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
-from setlist_bot.domain.export_settings import settings
+from setlist_bot.domain.export_settings import settings, workspace_settings
 from setlist_bot.domain.rules import flat_content, is_pause, require
 
 Audience = Literal["musicians", "lights"]
-LAYOUT_VERSION = 5
+LAYOUT_VERSION = 6
 
 
 def export_audiences(audience: str) -> tuple[Audience, ...]:
@@ -129,9 +129,9 @@ class Exports:
                 "city": concert.city,
                 "extra_info": concert.extra_info,
                 "performance_duration_seconds": concert.performance_duration_seconds,
-                "settings": settings(
-                    self.user.export_settings if appearance is None else appearance
-                ),
+                "settings": workspace_settings(self.user.export_settings, group_id)
+                if appearance is None
+                else settings(appearance),
                 "layout_version": LAYOUT_VERSION,
                 "bot_username": self.bot_username,
                 "concert_title": concert.title,
@@ -170,7 +170,7 @@ class Exports:
         EN: Resolve typography and lighting changes to another immutable snapshot.
         Reuse an equivalent snapshot when possible; never mutate printed PDF bytes.
         """
-        config = settings(self.user.export_settings)
+        config = workspace_settings(self.user.export_settings, source.group_id)
         lighting = await self.lighting_snapshot(source.group_id, source.payload["snapshot"])
         current_concert = await self.store.get(Concert, source.concert_id)
         if (

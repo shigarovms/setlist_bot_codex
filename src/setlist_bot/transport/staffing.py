@@ -27,6 +27,7 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
+from setlist_bot.domain.export_settings import workspace_settings
 from setlist_bot.domain.rules import AppError, normalize, require
 from setlist_bot.domain.staff_input import role_person
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
@@ -750,7 +751,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
                 "version": version,
                 "approved": True,
                 "snapshot": snapshot,
-                "settings": c.user.export_settings,
+                "settings": workspace_settings(c.user.export_settings, group.id),
                 "bot_username": c.bot_username,
             }
             response.files = [

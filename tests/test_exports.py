@@ -150,7 +150,7 @@ async def test_export_menu_has_only_language_toggle(engine, world):
 async def test_new_layout_regenerates_export_without_overwriting_old_pdf(engine, world):
     async with PostgresUnitOfWork(engine) as uow:
         exports, source = await approved_export(uow, world)
-        source.payload = {**source.payload, "layout_version": 4}
+        source.payload = {**source.payload, "layout_version": 5}
         await uow.store.flush()
         original = ExportFile(
             export_id=source.id,
@@ -164,5 +164,5 @@ async def test_new_layout_regenerates_export_without_overwriting_old_pdf(engine,
         renderer = Renderer()
         files = await exports.files(source.id, "musicians", "ru", False, renderer)
         assert files[0][1] != original.content
-        assert renderer.payloads[0]["layout_version"] == 5
-        assert source.payload["layout_version"] == 4 and original.content == b"%PDF-old"
+        assert renderer.payloads[0]["layout_version"] == 6
+        assert source.payload["layout_version"] == 5 and original.content == b"%PDF-old"

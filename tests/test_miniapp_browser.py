@@ -994,7 +994,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.querySelector('.pdf-page-preview')?.textContent.includes('Страниц:')"
                 )
                 assert (
-                    await browser.js("document.getElementById('workspace-pdf-mode').value")
+                    await browser.js("document.getElementById('workspace-pdf-mode').dataset.mode")
                     == "pages"
                 )
                 assert await browser.js(
@@ -1004,6 +1004,36 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 assert (
                     await browser.js("document.getElementById('workspace-pdf-pages').valueAsNumber")
                     >= 1
+                )
+                assert await browser.js("""
+                    (() => {
+                        const form = document.querySelector('.pdf-form');
+                        return form.scrollWidth <= form.clientWidth + 1 &&
+                            document.querySelector('#workspace-pdf-font').offsetHeight >= 44 &&
+                            document.querySelector('#workspace-pdf-mode [aria-pressed=true]')
+                                .textContent === 'Автоформат';
+                    })()
+                """)
+                await browser.click_named(".pdf-stepper button", "+")
+                await browser.wait("document.querySelector('.pdf-reset')?.offsetHeight > 0")
+                await browser.click_named(".pdf-appearance button", "Подобрать для сцены")
+                await browser.wait(
+                    "document.getElementById('workspace-pdf-pages').valueAsNumber >= 1"
+                )
+                await browser.click_named("#workspace-pdf-mode button", "Вручную")
+                await browser.js("""
+                    const size = document.getElementById('workspace-pdf-size');
+                    size.value = '20';
+                    size.dispatchEvent(new Event('change', { bubbles: true }));
+                """)
+                await browser.wait("!!document.querySelector('.pdf-stage-warning')")
+                assert await browser.js(
+                    "document.querySelector('.pdf-page-preview').innerText.includes('30 pt')"
+                )
+                assert await browser.js("document.getElementById('workspace-pdf-pages').disabled")
+                await browser.click_named("#workspace-pdf-mode button", "Автоформат")
+                await browser.wait(
+                    "document.querySelector('.pdf-count')?.textContent.includes('pt')"
                 )
                 downloads = tmp_path / "downloads"
                 await browser.call(
@@ -1049,6 +1079,11 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                             break
                         await asyncio.sleep(0.05)
                     assert (downloads / filename).read_bytes().startswith(b"%PDF-")
+                await browser.click_named(".shared-tools button", "Закрыть")
+                await browser.click_named("#workspace-content button", "📄 Скачать PDF")
+                await browser.wait(
+                    "document.getElementById('workspace-pdf-audience')?.value === 'all'"
+                )
                 await browser.click_named(".shared-tools button", "Закрыть")
                 await browser.click_named("#workspace-content button", "Вернуть в работу")
                 await process_catalog_request(engine)
@@ -2183,11 +2218,9 @@ async def browser_profile(browser, engine, origin):
         "'Бас-гитара, Звукорежиссёр FOH')"
     )
     await browser.click_named("#workspace-content button", "Оформление PDF")
-    assert await browser.js("document.getElementById('profile-pdf-mode').value") == "pages"
+    assert await browser.js("document.getElementById('profile-pdf-mode').dataset.mode") == "pages"
     await browser.js("""
-        const mode = document.getElementById('profile-pdf-mode');
-        mode.value = 'size';
-        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('#profile-pdf-mode button[value=size]').click();
         document.getElementById('profile-pdf-size').value = '30';
     """)
     await browser.click_named("dialog[open] button", "Сохранить")

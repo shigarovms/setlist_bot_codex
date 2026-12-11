@@ -7,7 +7,12 @@ from setlist_bot.application.ports import Store
 from setlist_bot.application.profiles import Profiles
 from setlist_bot.application.role_dictionary import RoleDictionary
 from setlist_bot.domain.entities import User
-from setlist_bot.domain.export_settings import FONTS, validated_settings, workspace_settings
+from setlist_bot.domain.export_settings import (
+    FONTS,
+    profile_settings,
+    validated_settings,
+    workspace_settings,
+)
 from setlist_bot.domain.rules import require
 from setlist_bot.domain.staff_roles import GENERAL_SOUND
 
@@ -125,9 +130,9 @@ class WorkspaceProfile:
             return {"language": user.language}
         if action == "pdf_settings":
             require(workspace_settings(user.export_settings) == data["expected"], "conflict")
-            user.export_settings = data["settings"]
+            user.export_settings = profile_settings(user.export_settings, data["settings"])
             record_activity(self.store, user, "pdf_settings", user.id)
-            return {"settings": user.export_settings}
+            return {"settings": data["settings"]}
         require(user.profile_version == data["version"], "conflict")
         values = {key: value for key, value in user.profile.items() if key in FIELDS}
         for key, value in data["patch"].items():

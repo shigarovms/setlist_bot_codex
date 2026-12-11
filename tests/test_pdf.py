@@ -113,7 +113,7 @@ def test_fit_chooses_the_largest_size_that_matches_target_and_manual_preview_agr
     payload["settings"] = {"font": "open", "size": 40, "align": "left"}
     documents = PdfDocuments()
     block = payload["snapshot"]["blocks"][0]
-    block["items"] = (block["items"] * 3)[:25]
+    block["items"] = (block["items"] * 4)[:40]
     fixed = documents.preview(payload, ("musicians",), "en")
     payload["settings"]["pages"] = 2
     fitted = documents.preview(payload, ("musicians",), "en")
@@ -211,7 +211,7 @@ def test_long_titles_and_large_setlists_add_pages_without_shrinking_or_losing_ti
     block["items"][50]["title"] = "Длинная " + "Ш" * 190
     pdf = reader(PdfDocuments().render(payload, "musicians", "ru", False))
     value = "".join(text(pdf).split())
-    assert len(pdf.pages) > 10
+    assert 8 <= len(pdf.pages) <= 10
     for n in range(1, 101):
         if n != 51:
             assert f"Песня{n:03d}" in value
@@ -250,3 +250,39 @@ def test_empty_pause_is_blank_for_musicians_but_keeps_lighting_time_and_total(la
     assert totals(payload["snapshot"])[2] == 223 + 180 + 218
     assert "10:21" in lighting_text
     assert payload == before
+
+
+@pytest.mark.parametrize("font_size", [12, 22, 30, 40])
+def test_musician_baseline_spacing_scales_with_type_and_manual_warnings(font_size):
+    payload = sample_payload()
+    block = payload["snapshot"]["blocks"][0]
+    block["items"] = [{**block["items"][0], "title": "Комета"}] * 5
+    payload["settings"] = {"font": "noto", "size": font_size, "align": "left"}
+    documents = PdfDocuments()
+    preview = documents.preview(payload, ("musicians",), "ru")
+    assert preview["font_size"] == font_size
+    assert ("legibility" in preview) == (font_size < STAGE_SIZE)
+    pdf = reader(documents.render(payload, "musicians", "ru", False))
+    baselines = []
+
+    def record(value, cm, tm, font, size):
+        if "Комета" in value:
+            baselines.append(cm[5] + tm[5])
+
+    pdf.pages[0].extract_text(visitor_text=record)
+    assert len(baselines) == 5
+    for first, second in zip(baselines, baselines[1:], strict=False):
+        assert 1.15 * font_size <= first - second <= 1.4 * font_size
+
+
+@pytest.mark.parametrize(("count", "target", "expected"), [(8, 2, [4, 4]), (3, 5, [1, 1, 1])])
+def test_explicit_sheets_balance_short_lists_without_empty_pages(count, target, expected):
+    payload = sample_payload()
+    block = payload["snapshot"]["blocks"][0]
+    block["items"] = [{**block["items"][0], "title": "Комета"}] * count
+    payload["settings"] = {"font": "noto", "size": 40, "align": "left", "pages": target}
+    documents = PdfDocuments()
+    preview = documents.preview(payload, ("musicians",), "ru")
+    pdf = reader(documents.render(payload, "musicians", "ru", False))
+    assert preview["page_counts"]["musicians"] == len(pdf.pages) == len(expected)
+    assert [page.extract_text().count("Комета") for page in pdf.pages] == expected

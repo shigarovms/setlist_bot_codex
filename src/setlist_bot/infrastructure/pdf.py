@@ -19,6 +19,7 @@ from reportlab.platypus import (
     Frame,
     KeepTogether,
     LongTable,
+    PageBreak,
     PageTemplate,
     Paragraph,
     Spacer,
@@ -29,7 +30,7 @@ from unidecode import unidecode
 from setlist_bot.application.exports import Audience
 from setlist_bot.domain.concerts import date_label
 from setlist_bot.domain.display import english_colors, entry_labels, pause_title
-from setlist_bot.domain.export_settings import settings
+from setlist_bot.domain.export_settings import MAX_SIZE, MIN_SIZE, settings
 from setlist_bot.domain.rules import clock, flat_content, is_pause, totals
 from setlist_bot.transport.i18n import tr
 
@@ -43,7 +44,7 @@ TYPEFACES = {
     "serif": "NotoSerif",
 }
 PDF_STYLE: ContextVar[dict[str, Any] | None] = ContextVar("pdf_style", default=None)
-MIN_FITTED_SIZE = 12
+ROW_GAP = 0.10
 STAGE_SIZE = 30
 VERY_SMALL_SIZE = 24
 
@@ -124,7 +125,8 @@ class PdfDocuments:
     ) -> bytes:
         config = self._config(payload, audience)
         if "pages" in config:
-            config["size"] = self._fit(payload, language, transliterate, config)["font_size"]
+            fit = self._fit(payload, language, transliterate, config)
+            config.update(size=fit["font_size"], sheets=fit["pages"])
         buffer = BytesIO()
         self._layout(payload, audience, language, transliterate, config, output=buffer)
         return buffer.getvalue()
@@ -152,7 +154,22 @@ class PdfDocuments:
                 count = fit["pages"]
             else:
                 count = self._layout(source, audience, language, language == "en", config)
+                if audience == "musicians":
+                    result["font_size"] = config["size"]
+                    if config["size"] < STAGE_SIZE:
+                        result["recommended_pages"] = self._layout(
+                            source,
+                            audience,
+                            language,
+                            language == "en",
+                            {**config, "size": STAGE_SIZE},
+                        )
             result["page_counts"][audience] = count
+        if result.get("font_size", STAGE_SIZE) < STAGE_SIZE:
+            result["recommended_size"] = STAGE_SIZE
+            result["legibility"] = (
+                "very_small" if result["font_size"] < VERY_SMALL_SIZE else "small"
+            )
         return result
 
     def _fit(
@@ -167,7 +184,7 @@ class PdfDocuments:
                 )
             return counts[size]
 
-        low, high, best = MIN_FITTED_SIZE, 40, MIN_FITTED_SIZE
+        low, high, best = MIN_SIZE, MAX_SIZE, MIN_SIZE
         target = pages(STAGE_SIZE) if config["pages"] == "auto" else config["pages"]
         while low <= high:
             middle = (low + high) // 2
@@ -175,9 +192,18 @@ class PdfDocuments:
                 best, low = middle, middle + 1
             else:
                 high = middle - 1
-        result: dict[str, Any] = {"font_size": best, "pages": pages(best), "target_pages": target}
+        count = pages(best)
+        if config["pages"] != "auto" and count < target:
+            # A short list may fit on fewer pages even at the largest type size.
+            count = self._layout(
+                payload,
+                "musicians",
+                language,
+                transliterate,
+                {**config, "size": best, "sheets": target},
+            )
+        result: dict[str, Any] = {"font_size": best, "pages": count, "target_pages": target}
         if best < STAGE_SIZE:
-            result["legibility"] = "very_small" if best < VERY_SMALL_SIZE else "small"
             result["recommended_pages"] = pages(STAGE_SIZE)
         return result
 
@@ -228,8 +254,26 @@ class PdfDocuments:
             author="",
         )
         snapshot = flat_content(payload["snapshot"])
+        frame_class = Frame if output is not None else LayoutFrame
+        padding = 6
+        frame = frame_class(
+            document.leftMargin,
+            document.bottomMargin,
+            document.width,
+            document.height,
+            leftPadding=padding,
+            rightPadding=padding,
+            topPadding=padding,
+            bottomPadding=padding,
+        )
         story = (
-            self._musicians(snapshot, language, transliterate)
+            self._musicians(
+                snapshot,
+                language,
+                transliterate,
+                document.width - 2 * padding,
+                document.height - 2 * padding,
+            )
             if audience == "musicians"
             else self._lights(snapshot, language, transliterate, document.width)
         )
@@ -261,10 +305,6 @@ class PdfDocuments:
             )
             canvas.restoreState()
 
-        frame_class = Frame if output is not None else LayoutFrame
-        frame = frame_class(
-            document.leftMargin, document.bottomMargin, document.width, document.height
-        )
         template = PageTemplate(id="setlist", frames=[frame], pagesize=page_size)
         if output is not None:
             template.onPage = decorate
@@ -282,9 +322,16 @@ class PdfDocuments:
         return text + "…"
 
     def _musicians(
-        self, snapshot: dict[str, Any], language: str, transliterate: bool
+        self,
+        snapshot: dict[str, Any],
+        language: str,
+        transliterate: bool,
+        width: float,
+        height: float,
     ) -> list[Flowable]:
-        story: list[Flowable] = []
+        rows: list[Flowable] = []
+        size = style()["size"]
+        gap = size * ROW_GAP
         items = snapshot["blocks"][0]["items"]
         numbers = entry_labels(items)
         for position, item in enumerate(items, 1):
@@ -292,7 +339,7 @@ class PdfDocuments:
             if is_pause(item) and item.get("pause_label") == "":
                 # RU: Пустая подпись означает пустую строку, но время остаётся в итоге.
                 # EN: A deliberately blank stage cue occupies a row without printed time.
-                story.append(Spacer(1, style()["size"] * 1.2 + 22))
+                rows.append(Spacer(1, size * 1.2))
                 continue
             if is_pause(item):
                 title = (
@@ -304,19 +351,48 @@ class PdfDocuments:
                     + clock(item["duration_seconds"])
                 )
             number = numbers[position - 1]
-            story.append(
-                KeepTogether(
-                    [
-                        paragraph(
-                            title if is_pause(item) else f"{number}. {title}",
-                            style()["size"],
-                            bold=True,
-                        ),
-                        Spacer(1, 22),
-                    ]
-                )
+            rows.append(
+                paragraph(title if is_pause(item) else f"{number}. {title}", size, bold=True)
             )
+
+        breaks: set[int] = set()
+        sheets = min(len(rows), style().get("sheets", 1))
+        if sheets > 1:
+            heights = [row.wrap(width, height)[1] + gap for row in rows]
+            if max(heights) <= height:
+                breaks = self._balanced_breaks(heights, sheets, height)
+        story: list[Flowable] = []
+        for index, row in enumerate(rows):
+            if index in breaks:
+                story.append(PageBreak())
+            story.append(KeepTogether([row, Spacer(1, gap)]))
         return story
+
+    @staticmethod
+    def _balanced_breaks(heights: list[float], sheets: int, available: float) -> set[int]:
+        """Balance whole titles across the requested sheets in their original order."""
+
+        def split(limit: float) -> set[int]:
+            breaks: set[int] = set()
+            used = 0.0
+            for index, height in enumerate(heights):
+                remaining = sheets - len(breaks) - 1
+                if used and (used + height > limit or len(heights) - index == remaining):
+                    breaks.add(index)
+                    used = 0
+                used += height
+            return breaks
+
+        # The layout uses integer font sizes and spacing in tenths of a point.
+        low, high = round(max(heights) * 10), int(available * 10)
+        while low < high:
+            mid = (low + high) // 2
+            if len(split(mid / 10 + 1e-6)) < sheets:
+                high = mid
+            else:
+                low = mid + 1
+        breaks = split(high / 10 + 1e-6)
+        return breaks if len(breaks) == sheets - 1 else set()
 
     def _lights(
         self, snapshot: dict[str, Any], language: str, transliterate: bool, width: float

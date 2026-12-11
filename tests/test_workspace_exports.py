@@ -14,6 +14,7 @@ from test_workspace_shared_setlist import scope, setup_workspace
 
 from setlist_bot.application.catalog import Catalog
 from setlist_bot.application.setlists import Setlists
+from setlist_bot.application.workspace_profile import WorkspaceProfile
 from setlist_bot.domain.entities import ExportFile, ExportSnapshot, Membership, User
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.miniapp.app import create_app
@@ -150,11 +151,11 @@ async def test_workspace_can_send_one_or_two_pdfs_to_the_authenticated_private_c
     assert all(document.media.data.startswith(b"%PDF-") for document in media)
 
 
-async def test_preview_and_delivery_use_open_form_without_saving_preset(engine, world):
+async def test_only_successful_exports_remember_appearance_for_the_current_band(engine, world):
     await setup_workspace(engine, world)
     async with PostgresUnitOfWork(engine) as uow:
         lists = Setlists(uow.store, world.admin)
-        await lists.edit_songs(world.group.id, world.concert.id, 0, ["Комета"] * 19)
+        await lists.edit_songs(world.group.id, world.concert.id, 0, ["Комета"] * 28)
         await lists.approve(world.group.id, world.concert.id, 1)
     chat = SimpleNamespace(send_document=AsyncMock(), send_media_group=AsyncMock())
     async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
@@ -175,7 +176,10 @@ async def test_preview_and_delivery_use_open_form_without_saving_preset(engine, 
         async with PostgresUnitOfWork(engine) as uow:
             assert not await uow.store.find(ExportSnapshot)
             assert not await uow.store.find(ExportFile)
+        assert (await get(client, 2, "export_options", **target))["settings"] == stored
         download = await execute(client, engine, 2, session, {**selected, "action": "generate"})
+        options = await get(client, 2, "export_options", **target)
+        assert options["settings"] == appearance and options["audience"] == "all"
         for audience, pages in preview["page_counts"].items():
             file = await client.get(
                 "/miniapp/api/export_download",
@@ -200,8 +204,8 @@ async def test_preview_and_delivery_use_open_form_without_saving_preset(engine, 
         sizes = []
         pdf.pages[0].extract_text(visitor_text=lambda _v, _cm, _tm, _f, size: sizes.append(size))
         assert max(sizes) == preview["font_size"]
-        assert (await get(client, 2, "export_options", **target))["settings"] == stored
-        await execute(client, engine, 2, session, {"action": "settings", "settings": appearance})
+        assert (await get(client, 2, "export_options", **target))["audience"] == "musicians"
+        assert (await get(client, 1, "export_options", **target))["settings"] == stored
         assert (await get(client, 2, "export_options", **target))["settings"] == appearance
         await post(client, 1, "export_preview", {**session, **selected}, 401)
         await post(client, 2, "export_preview", {**session, **selected, "version": 1}, 409)
@@ -231,11 +235,15 @@ async def test_workspace_reports_unavailable_chat_and_can_retry_with_a_download(
                 **payload,
                 "request_id": str(uuid4()),
                 "delivery": "telegram",
+                "settings": {"font": "open", "align": "center", "size": 28},
             },
         )
         assert not await deliver_request(engine, queued["request"], bot=bot)
         result = await get(client, 2, "catalog_status", **session, request=queued["request"])
         assert result["status"] == "failed" and result["error"] == "export_chat_unavailable"
+        assert (await get(client, 2, "export_options", **scope(world)))["settings"][
+            "pages"
+        ] == "auto"
         saved = await execute(client, engine, 2, session, {**payload, "delivery": "download"})
         assert saved["status"] == "saved"
         pdf = await client.get(
@@ -244,3 +252,46 @@ async def test_workspace_reports_unavailable_chat_and_can_retry_with_a_download(
             headers=headers(2),
         )
         assert pdf.status == 200 and pdf.content_type == "application/pdf"
+
+
+async def test_last_pdf_choice_is_personal_per_band_and_lights_preserve_typography(engine, world):
+    await setup_workspace(engine, world)
+    targets = [
+        scope(world),
+        {"band": str(world.other.id), "performance": str(world.other_concert.id)},
+    ]
+    async with PostgresUnitOfWork(engine) as uow:
+        lists = Setlists(uow.store, world.admin)
+        for group, concert, title in (
+            (world.group, world.concert, "Комета"),
+            (world.other, world.other_concert, "Чужая песня"),
+        ):
+            await lists.edit_songs(group.id, concert.id, 0, [title])
+            await lists.approve(group.id, concert.id, 1)
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        manual = {"font": "open", "size": 22, "align": "center"}
+        fitted = {"font": "serif", "size": 40, "align": "left", "pages": 1}
+        first, second = [await post(client, 1, "open_shared", target) for target in targets]
+        generate = {"action": "generate", "version": 2, "language": "en", "audience": "musicians"}
+        await execute(client, engine, 1, first, {**generate, "settings": manual})
+        assert (await get(client, 1, "export_options", **targets[1]))["settings"]["pages"] == "auto"
+        await execute(client, engine, 1, second, {**generate, "settings": fitted, "language": "ru"})
+        await execute(
+            client, engine, 1, first, {**generate, "audience": "lights", "settings": fitted}
+        )
+        one, two = [await get(client, 1, "export_options", **target) for target in targets]
+        assert (one["settings"], one["language"], one["audience"]) == (manual, "en", "lights")
+        assert (two["settings"], two["language"], two["audience"]) == (fitted, "ru", "musicians")
+        other_date = {**targets[0], "performance": str(world.concert2.id)}
+        assert (await get(client, 1, "export_options", **other_date))["settings"] == manual
+        assert (await get(client, 2, "export_options", **targets[0]))["settings"]["pages"] == "auto"
+        profile = (await get(client, 1, "profile"))["pdf"]["settings"]
+        assert profile["pages"] == "auto" and "by_group" not in profile
+        async with PostgresUnitOfWork(engine) as uow:
+            user = await uow.store.get(User, world.admin.id)
+            await WorkspaceProfile(uow.store, user).apply(
+                {"action": "pdf_settings", "expected": profile, "settings": fitted}
+            )
+            for export in await uow.store.find(ExportSnapshot, owner_id=user.id):
+                assert "by_group" not in export.payload["settings"]
+        assert (await get(client, 1, "export_options", **targets[0]))["settings"] == manual

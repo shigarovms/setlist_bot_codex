@@ -12,7 +12,9 @@ from setlist_bot.domain.entities import ExportFile, Revision, User
 from setlist_bot.domain.export_settings import (
     FONTS,
     MAX_TARGET_PAGES,
-    settings,
+    group_export,
+    profile_settings,
+    remember_export,
     validated_settings,
     workspace_settings,
 )
@@ -67,10 +69,12 @@ class WorkspaceExports:
 
     async def options(self, group_id: UUID, concert_id: UUID) -> dict[str, Any]:
         group, _ = await self.exports.event(group_id, concert_id)
+        saved = group_export(self.user.export_settings, group_id)
         return {
-            "settings": workspace_settings(self.user.export_settings),
+            "settings": workspace_settings(self.user.export_settings, group_id),
             "fonts": FONTS,
-            "language": group.language,
+            "language": saved.get("language", group.language),
+            "audience": saved.get("audience", "musicians"),
             "max_pages": MAX_TARGET_PAGES,
         }
 
@@ -114,7 +118,9 @@ class WorkspaceExports:
         audiences = export_audiences(data["audience"])
         payload = {
             "snapshot": snapshot,
-            "settings": data.get("settings", workspace_settings(self.user.export_settings)),
+            "settings": data.get(
+                "settings", workspace_settings(self.user.export_settings, group_id)
+            ),
         }
         if "lights" in audiences:
             payload["lighting_snapshot"] = await self.exports.lighting_snapshot(group_id, snapshot)
@@ -125,8 +131,13 @@ class WorkspaceExports:
     ) -> dict[str, Any]:
         if data["action"] == "settings":
             await self.exports.event(group_id, concert_id)
-            self.user.export_settings = settings(data["settings"])
-            return {"settings": self.user.export_settings}
+            # Older clients can still explicitly save the profile default.
+            user = await self.store.get(User, self.user.id, lock=True)
+            defaults = profile_settings(user.export_settings, data["settings"])
+            if group_export(defaults, group_id):
+                defaults = remember_export(defaults, group_id, settings=data["settings"])
+            user.export_settings = defaults
+            return {"settings": data["settings"]}
         snapshot, version = await self._approved(group_id, concert_id, data)
         export = await self.exports.create(
             group_id,
@@ -137,7 +148,9 @@ class WorkspaceExports:
             private=True,
             back="workspace",
             reuse=True,
-            appearance=data.get("settings", workspace_settings(self.user.export_settings)),
+            appearance=data.get(
+                "settings", workspace_settings(self.user.export_settings, group_id)
+            ),
         )
         await self.store.flush()
         assert renderer is not None
@@ -149,6 +162,12 @@ class WorkspaceExports:
             renderer,
             refresh_appearance=False,
         )
+        # Delivery runs in the same savepoint. Failed sends roll back preferences too.
+        user = await self.store.get(User, self.user.id, lock=True)
+        changes = {"audience": data["audience"], "language": data["language"]}
+        if data["audience"] != "lights":
+            changes["settings"] = export.payload["settings"]
+        user.export_settings = remember_export(user.export_settings, group_id, **changes)
         return {
             "export": str(export.id),
             "language": data["language"],

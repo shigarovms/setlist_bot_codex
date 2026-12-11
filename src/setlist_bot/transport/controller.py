@@ -57,7 +57,7 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
-from setlist_bot.domain.export_settings import FONTS, settings
+from setlist_bot.domain.export_settings import FONTS, remember_export, settings, workspace_settings
 from setlist_bot.domain.importing import (
     FIELDS,
     SPACED_SEPARATOR,
@@ -3406,13 +3406,16 @@ class Controller:
 
             return await settings_menu(self, row, data, values[1])
         if command == "slformat":
-            config = settings(self.user.export_settings)
+            group_id = UUID(data["group_id"])
+            config = workspace_settings(self.user.export_settings, group_id)
             if values[1] in ("font", "size", "align"):
                 require(len(values) == 3, "input")
                 config[values[1]] = int(values[2]) if values[1] == "size" else values[2]
                 if values[1] == "size":
                     config.pop("pages", None)
-                self.user.export_settings = settings(config)
+                self.user.export_settings = remember_export(
+                    self.user.export_settings, group_id, settings=settings(config)
+                )
             buttons = [
                 (
                     self.t("export_font", value=FONTS[config["font"]]),

@@ -384,6 +384,92 @@ header h1.performance-title { font-size: clamp(23px, 6vw, 28px); }
 .shared-setlist .shared-pause { background: transparent; border-style: dashed; }
 .shared-tools { width: min(720px, calc(100% - 24px)); }
 .shared-tools label { display: block; margin-top: 8px; }
+.pdf-form, .pdf-appearance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pdf-field {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  align-items: center;
+}
+.pdf-field:has(#workspace-pdf-audience) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.pdf-field label {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pdf-field select { width: 100%; padding-inline: 8px; }
+.pdf-mode, .pdf-stepper {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  background: color-mix(in srgb, var(--text) 8%, var(--panel));
+  border-radius: 14px;
+  padding: 3px;
+}
+.pdf-mode button, .pdf-stepper button {
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font-size: 15px;
+}
+.pdf-mode button[aria-pressed="true"] {
+  background: var(--panel);
+  font-weight: 650;
+  box-shadow: 0 1px 4px #0002;
+}
+.pdf-stepper {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 0;
+  padding: 0;
+}
+.pdf-stepper button { color: var(--button); font-size: 22px; }
+.pdf-stepper input[type="number"] {
+  appearance: textfield;
+  padding: 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-stepper input::-webkit-inner-spin-button { appearance: none; }
+.pdf-reset {
+  justify-self: end;
+  margin-block: -6px;
+  padding: 6px;
+  font-size: 14px;
+  color: var(--button);
+  border: 0;
+  background: transparent;
+}
+.pdf-page-preview {
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--button) 7%, var(--panel));
+  border-radius: 13px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pdf-count { font-weight: 650; font-variant-numeric: tabular-nums; }
+.toolbar.pdf-actions {
+  grid-template-columns: minmax(0, 1fr);
+  margin-block: 0;
+}
+.toolbar.pdf-actions button { font-size: 16px; }
+.shared-tools:has(.pdf-form) > h2 { margin-block: 0 12px; }
+.shared-tools:has(.pdf-form) > p:empty { display: none; }
+@media (max-width: 359px) {
+  .pdf-field { grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); }
+}
 .staff-lineup-row {
   padding: 8px;
   border: 1px solid var(--line);
