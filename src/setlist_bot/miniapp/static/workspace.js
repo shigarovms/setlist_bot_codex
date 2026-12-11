@@ -180,6 +180,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   const back = document.getElementById("workspace-back");
   const content = document.getElementById("workspace-content");
   const status = document.getElementById("workspace-status");
+  const footer = document.getElementById("workspace-home-footer");
   const band = workspaceParams.get("band");
   const past = workspaceParams.get("past") === "1" ? "1" : "0";
   const page = Number(workspaceParams.get("page")) || 0;
@@ -323,6 +324,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     }
   }
   function showLogin() {
+    footer.hidden = true;
     const result = workspaceParams.get("login");
     status.textContent = result ? t(result === "start_bot" ? "startBot" : "loginFailed") : "";
     const destination = new URLSearchParams();
@@ -570,7 +572,6 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     nav.append(element("a", gigLabel(language, "title"), { href: gigsUrl() }), incoming);
     const actions = [
       element("a", profileLabel(language, "title"), { href: profileUrl() }),
-      element("a", helpTitle(language), { href: helpUrl() }),
       element("a", bandTrashTitle(language), { href: bandTrashUrl() }),
     ];
     const joinInfo = element("dialog", "", { "aria-label": t("joinBand") });
@@ -605,6 +606,14 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     }
     content.append(joinInfo);
     header.append(actionsMenu(t("menu"), ...actions));
+    const helpLink = element("a", "", { href: helpUrl() });
+    helpLink.append(
+      element("span", "?", { class: "home-help-icon", "aria-hidden": "true" }),
+      element("span", helpTitle(language)),
+      element("span", "›", { class: "home-help-arrow", "aria-hidden": "true" }),
+    );
+    footer.replaceChildren(helpLink);
+    footer.hidden = false;
     void bandFont.then(font => { list.dataset.nameFont = font; });
   }
   function inboxDestination(row) {

@@ -1970,6 +1970,11 @@ async def browser_team(browser, engine, group_id, origin):
     )
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
     await browser.wait("document.querySelector('.home-invites')?.innerText.includes('Световик')")
+    assert await browser.js("""
+        document.querySelector('.first-steps') &&
+          document.querySelector('#workspace-home-footer a').getBoundingClientRect().bottom
+            <= innerHeight
+    """)
     await browser.js("document.querySelector('a[href*=\"view=inbox\"]').click()")
     await browser.click_named("#workspace-content a", "Приглашение в коллектив")
     await browser.wait(
@@ -2485,8 +2490,34 @@ async def browser_help(browser, engine, actor, origin):
         "document.querySelector('dialog[open] p')?.textContent.includes('Открыть коллектив')"
     )
     await browser.js("document.querySelector('dialog[open]').close()")
-    await browser.click_menu("Справка и поддержка")
+    await browser.wait("!document.getElementById('workspace-home-footer')?.hidden")
+    assert await browser.js("""
+        (() => {
+            const content = document.getElementById('workspace-content');
+            const list = content.querySelector('.band-list');
+            const footer = document.getElementById('workspace-home-footer');
+            const link = footer.querySelector('a');
+            const initial = link.getBoundingClientRect();
+            const row = list.firstElementChild;
+            for (let i = 0; i < 20; i++) list.append(row.cloneNode(true));
+            content.scrollTop = content.scrollHeight;
+            const bottom = link.getBoundingClientRect().bottom;
+            return !document.querySelector('.eyebrow')
+                && !document.querySelector('.action-menu-list a[href*="view=help"]')
+                && content.scrollTop > 0
+                && bottom === initial.bottom
+                && bottom <= innerHeight
+                && list.lastElementChild.getBoundingClientRect().bottom
+                    <= footer.getBoundingClientRect().top
+                && document.documentElement.scrollWidth <= innerWidth;
+        })()
+    """)
+    await browser.js("document.querySelector('#workspace-home-footer a').click()")
     await browser.wait("document.querySelector('#help-question')?.getClientRects().length > 0")
+    assert await browser.js("document.getElementById('workspace-home-footer').hidden")
+    assert await browser.js(
+        "document.getElementById('help-forwarding').innerText.includes('получит поддержка')"
+    )
     assert await browser.js(
         "document.querySelectorAll('details[name=workspace-help-topic]').length === 6"
         " && !document.querySelector('#workspace-content').innerText.includes('Все вопросы')"

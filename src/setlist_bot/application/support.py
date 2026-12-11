@@ -1,6 +1,7 @@
 """RU: Переписка поддержки и события. EN: Durable support routing and audit notices."""
 
-from uuid import UUID
+from dataclasses import replace
+from uuid import UUID, uuid5
 
 from setlist_bot.application.activity import record_activity
 from setlist_bot.application.ports import Store
@@ -60,6 +61,36 @@ class Support:
                     buttons=self.profile_buttons,
                 )
             )
+
+    async def report_unanswered_question(
+        self, question: str, *, source: str, signed_username: str | None
+    ) -> None:
+        normalized = " ".join(question.casefold().split()).rstrip("?!.,")
+        if not any(char.isalnum() for char in normalized):
+            return
+        identifier = uuid5(self.user.id, f"help-miss:{now().date()}:{normalized}")
+        await self.store.lock_chat(self.user.telegram_id)
+        if await self.store.exists(Outbox, id=identifier):
+            return
+        person = (
+            replace(self.user, username=signed_username)
+            if signed_username is not None
+            else self.user
+        )
+        actor = person_caption(person, registered=True, fallback="без имени")
+        url = fallback_profile(person)
+        # The bot worker resolves the configured support chat before sending events.
+        self.store.add(
+            Outbox(
+                id=identifier,
+                chat_id=0,
+                support_kind="event",
+                actor=f"telegram:{self.user.telegram_id}",
+                source=source,
+                text=f"Пользователь {actor} задал вопрос, которого нет в справке.\n\n{question}",
+                buttons=[[str(self.user.telegram_id), url]] if url else [],
+            )
+        )
 
     async def submit(self, text: str, *, source: str = "telegram") -> bool:
         rows = await self.store.find(SupportSettings, key="main")

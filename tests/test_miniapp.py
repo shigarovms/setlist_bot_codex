@@ -479,6 +479,14 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
             assert (await queued_profile.json())["status"] == "pending"
             help_page = await client.get("/miniapp/api/help", headers=performer)
             assert help_page.status == 200 and len((await help_page.json())["topics"]) == 6
+            for _ in range(2):
+                unknown = await client.post(
+                    "/miniapp/api/help_search",
+                    json={"question": "Кто первым полетел на Марс?"},
+                    headers=performer,
+                )
+                assert unknown.status == 200, await unknown.text()
+                assert (await unknown.json())["kind"] == "unknown"
             support = await client.post(
                 "/miniapp/api/support_submit",
                 json={**account_data, "text": "Нужна помощь", "request_id": str(uuid4())},

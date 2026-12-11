@@ -19,6 +19,7 @@ from setlist_bot.application.miniapp_catalog import CATALOG_OPERATIONS, MiniCata
 from setlist_bot.application.onboarding import Onboarding
 from setlist_bot.application.ports import Store
 from setlist_bot.application.repertoire_import import RepertoireImport
+from setlist_bot.application.support import Support, workspace_support_text
 from setlist_bot.application.workspace import PAGE_SIZE, Workspace
 from setlist_bot.application.workspace_band_settings import WorkspaceBandSettings
 from setlist_bot.application.workspace_band_trash import WorkspaceBandTrash
@@ -285,10 +286,16 @@ async def api(request: web.Request) -> web.Response:
         if not isinstance(payload, dict):
             raise ValueError("Expected an object")
         async with PostgresUnitOfWork(request.app[ENGINE]) as uow:
+            signed_username = None
             if actor is None:
                 browser = await browser_session(uow.store, request)
                 user = await uow.store.get(User, browser.user_id)
             else:
+                signed_username = (
+                    normalized_username(actor["username"])
+                    if isinstance(actor.get("username"), str)
+                    else ""
+                )
                 user = await authenticated_user(
                     uow.store,
                     actor["id"],
@@ -297,11 +304,7 @@ async def api(request: web.Request) -> web.Response:
                         for key in ("first_name", "last_name")
                         if isinstance(actor.get(key), str)
                     ).strip(),
-                    username=(
-                        normalized_username(actor["username"])
-                        if isinstance(actor.get("username"), str)
-                        else ""
-                    ),
+                    username=signed_username,
                     language="en" if str(actor.get("language_code", "")).startswith("en") else "ru",
                 )
             request[LANGUAGE] = user.language
@@ -325,7 +328,15 @@ async def api(request: web.Request) -> web.Response:
                     {"language": user.language, "topics": workspace_help(user.language)}
                 )
             if operation == "help_search" and request.method == "POST":
-                return web.json_response(search_view(user.language, payload.get("question")))
+                question = workspace_support_text(payload.get("question"))
+                result = search_view(user.language, question)
+                if result["kind"] == "unknown":
+                    await Support(uow.store, user).report_unanswered_question(
+                        question,
+                        source="browser" if actor is None else "miniapp",
+                        signed_username=signed_username,
+                    )
+                return web.json_response(result)
             if operation in ("open_account", "open_schedule") and request.method == "POST":
                 account = MiniCatalog(service).open_account()
                 return web.json_response({"session": str(account.id), "language": user.language})

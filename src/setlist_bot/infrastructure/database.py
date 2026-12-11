@@ -832,7 +832,10 @@ class PostgresStore:
         return list((await self.session.scalars(query)).all())
 
     async def exists[T: e.Entity](self, kind: type[T], **filters: Any) -> bool:
-        query = select(kind).where(*(getattr(kind, key) == value for key, value in filters.items()))
+        identifier: Any = kind.id
+        query = select(identifier).where(
+            *(getattr(kind, key) == value for key, value in filters.items())
+        )
         return bool(await self.session.scalar(select(query.exists())))
 
     async def visible_concert_ids(self, user_id: UUID, group_id: UUID) -> set[UUID]:

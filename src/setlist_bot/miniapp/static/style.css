@@ -69,6 +69,60 @@ main {
   max-width: 720px;
   padding-bottom: calc(24px + var(--safe-bottom));
 }
+#workspace-home:not([hidden]):has(#workspace-home-footer:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  block-size: calc(var(--visible-height, 100dvh) - var(--safe-top));
+  padding-block-end: 0;
+}
+#workspace-home:has(#workspace-home-footer:not([hidden])) > #workspace-content {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+body:has(dialog[open]) #workspace-home:has(#workspace-home-footer:not([hidden])) > #workspace-content {
+  overflow-y: hidden;
+}
+#workspace-home-footer:not([hidden]) {
+  position: static;
+  display: block;
+  flex: none;
+  padding-block: 9px max(12px, var(--safe-bottom));
+}
+#workspace-home #workspace-home-footer a {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 9px;
+  min-block-size: 47px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--button) 17%, var(--line));
+  border-radius: 13px;
+  color: var(--button);
+  background: color-mix(in srgb, var(--button) 10%, var(--panel));
+  font-weight: 600;
+  text-decoration: none;
+}
+.home-help-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+}
+.home-help-arrow {
+  justify-self: end;
+  font-size: 22px;
+  line-height: 1;
+}
+#workspace-home:has(#workspace-home-footer:not([hidden])) > #workspace-status:empty {
+  margin: 0;
+  min-height: 0;
+}
 .workspace-list {
   display: grid;
   gap: var(--control-gap);
@@ -494,12 +548,6 @@ header h1 {
 h2 {
   font-size: 18px;
   margin: 10px 0;
-}
-.eyebrow {
-  color: var(--hint);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
 }
 p {
   margin: 8px 0;
@@ -1241,4 +1289,5 @@ pre {
 
 #help-search { margin-block: var(--section-gap); }
 #help-search h2 { overflow-wrap: anywhere; }
+#help-forwarding { color: var(--hint); font-size: 14px; }
 .help-request-text { white-space: pre-wrap; overflow-wrap: anywhere; }

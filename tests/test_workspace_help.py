@@ -1,16 +1,18 @@
+import asyncio
+import json
 from uuid import UUID, uuid4
 
 from aiogram import Bot
 from aiohttp.test_utils import TestClient, TestServer
 from test_collective_workflows import client as telegram_client
-from test_miniapp import settings
+from test_miniapp import settings, signed
 from test_repertoire_workspace_actions import get, post
 from test_repertoire_workspace_music import deliver_request
 from test_telegram import FakeTelegram
 from test_workspace_shared_setlist import setup_workspace
 
 from setlist_bot.application.support import Support
-from setlist_bot.domain.entities import Confirmation, Outbox, SupportMessage
+from setlist_bot.domain.entities import Confirmation, Outbox, SupportMessage, User
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.main import deliver_one_outbox
 from setlist_bot.miniapp.app import create_app
@@ -118,3 +120,56 @@ async def test_support_validates_text_and_reports_unavailable_without_leaking_me
             row = await uow.store.get(Confirmation, UUID(queued["request"]))
             assert details["text"] not in row.command
             assert not await uow.store.find(Outbox, support_kind="request")
+
+
+async def test_unanswered_search_reaches_support_once_per_user_and_question(engine, world):
+    await setup_workspace(engine, world)
+    async with PostgresUnitOfWork(engine) as uow:
+        await Support(uow.store, world.admin).configure(-900, "shigarovms")
+        user = await uow.store.get(User, world.member.id)
+        user.display_name, user.username = "Мария", "previous_name"
+    question = "Сколько спутников у Марса?"
+    auth = signed(user=json.dumps({"id": 2, "username": "maria_example"}))
+    headers = {"Authorization": f"tma {auth}", "Origin": settings(engine).public_base_url}
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        for response in await asyncio.gather(
+            *(
+                client.post(
+                    "/miniapp/api/help_search",
+                    headers=headers,
+                    json={"question": text, "username": "forged", "chat_id": -999},
+                )
+                for text in (question, question)
+            )
+        ):
+            assert response.status == 200 and (await response.json())["kind"] == "unknown"
+        duplicate = await post(client, 2, "help_search", {"question": question.upper() + "  "})
+        assert duplicate["kind"] == "unknown"
+        choices = await post(
+            client,
+            2,
+            "help_search",
+            {"question": "Как назначить администратора? Как изменить владельца?"},
+        )
+        assert choices["kind"] == "choices"
+        another_user = await post(client, 3, "help_search", {"question": question})
+        assert another_user["kind"] == "unknown"
+
+    async with PostgresUnitOfWork(engine) as uow:
+        notices = await uow.store.find(Outbox, support_kind="event")
+        assert len(notices) == 2 and not await uow.store.find(SupportMessage)
+        [own] = [row for row in notices if row.actor == "telegram:2"]
+        assert own.text == (
+            "Пользователь Мария (@maria_example) задал вопрос, которого нет в справке.\n\n"
+            + question
+        )
+        await Support(uow.store, world.admin).configure(-901, "shigarovms")
+
+    telegram = FakeTelegram()
+    async with Bot("123456:TEST_ONLY_NOT_A_REAL_TELEGRAM_TOKEN", session=telegram) as bot:
+        assert await deliver_one_outbox(bot, engine)
+        assert await deliver_one_outbox(bot, engine)
+        assert len(telegram.sent) == 2
+        assert all(
+            message.chat_id == -901 and question in message.text for message in telegram.sent
+        )

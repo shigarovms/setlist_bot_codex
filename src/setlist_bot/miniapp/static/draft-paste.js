@@ -57,7 +57,7 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
   backRow.append(backButton);
   const heading = el("header");
   const performance = el("p", undefined, { class: "performance-band" });
-  heading.append(el("div", "setListBot", { class: "eyebrow" }), backRow, performance, title);
+  heading.append(backRow, performance, title);
   const form = el("form", undefined, { class: "draft-paste-stack" });
   const text = el("textarea", undefined, {
     id: "draft-paste-text", rows: "7", maxlength: "50000", spellcheck: "false",

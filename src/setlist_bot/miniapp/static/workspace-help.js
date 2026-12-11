@@ -7,6 +7,7 @@ const words = withBotLabels("workspace-help", {
     question: "Ваш вопрос", lookup: "Найти ответ",
     example: "Например, как скачать PDF?",
     searching: "Ищем ответ в справке…",
+    forwarding: "Если в справке нет ответа, вопрос и ваш профиль Telegram получит поддержка.",
     where: "Куда хотите пригласить человека?", invite: ["В постоянную команду", "На выступление"],
     choose: "Какой вопрос ближе к вашему?",
     unknown: "В справке пока нет ответа на этот вопрос. Попробуйте уточнить, что хотите сделать, или напишите в поддержку.",
@@ -25,6 +26,7 @@ const words = withBotLabels("workspace-help", {
     question: "Your question", lookup: "Find an answer",
     example: "For example, how do I download a PDF?",
     searching: "Searching help…",
+    forwarding: "If there is no answer in help, support will receive your question and Telegram profile.",
     where: "Where would you like to invite them?", invite: ["To the permanent team", "To a performance"],
     choose: "Which question is closest to yours?",
     unknown: "The help library has no answer for this yet. Try a more specific question or contact support.",
@@ -75,12 +77,13 @@ export function showHelp({ root, topics, language, search, request, status }) {
   const form = el("form", "", { class: "workspace-search" });
   const question = el("input", "", {
     id: "help-question", type: "search", required: "", maxlength: "500", placeholder: t.example,
+    "aria-describedby": "help-forwarding",
   });
   const submit = el("button", t.lookup, { type: "submit", class: "primary" });
   const results = el("div", "", { "aria-live": "polite" });
   const progress = el("p", "", { role: "status" });
   form.append(el("label", t.question, { for: question.id }), question, submit);
-  panel.append(form, progress, results);
+  panel.append(el("p", t.forwarding, { id: "help-forwarding" }), form, progress, results);
   controls.append(button(t.contact, contactSupport));
   root.append(panel, controls, items);
 
