@@ -6,6 +6,7 @@ from typing import Any, cast
 from uuid import UUID
 from zoneinfo import ZoneInfoNotFoundError, available_timezones
 
+from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
 from setlist_bot.application.staffing import Staffing
 from setlist_bot.domain.cities import city_timezone
@@ -125,6 +126,8 @@ class WorkspaceTiming:
         editor = admin or bool(memberships and group.timing_coordinator_id == self.user.id)
         if not memberships:
             require(self.user.id in await participants(self.store, group, event), "forbidden")
+        elif group.performance_visibility == "own" and not editor:
+            await Groups(self.store, self.user).check_performance_visibility(group.id, event.id)
         return group, event, admin, editor
 
     async def view(self, event_id: UUID, group_id: UUID) -> dict[str, Any]:

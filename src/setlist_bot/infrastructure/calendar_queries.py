@@ -51,7 +51,7 @@ class CalendarQueries:
                 return None
             owner_id = cast(UUID, subscription["owner_id"])
             personal = subscription["scope"] == "personal"
-            invitation = current_invitation(concerts, owner_id, confirmed_only=True)
+            invitation = current_invitation(concerts, owner_id, open_statuses=())
             conditions = [
                 groups.c.deleted_at.is_(None),
                 concerts.c.deleted_at.is_(None),

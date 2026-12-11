@@ -34,6 +34,7 @@ class Group(Entity):
     owner_id: UUID | None = None
     reminders_enabled: bool = True
     timing_coordinator_id: UUID | None = None
+    performance_visibility: str | None = "own"
     name: str
     language: str = "ru"
     default_pause_seconds: int = 5

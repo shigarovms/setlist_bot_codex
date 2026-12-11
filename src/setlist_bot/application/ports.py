@@ -34,7 +34,12 @@ class Store(Protocol):
     async def roster_invitations(self, group_id: UUID, concert_id: UUID) -> list[GigInvitation]: ...
 
     async def personal_invitations(
-        self, user_id: UUID, invitation_id: UUID | None = None
+        self,
+        user_id: UUID,
+        invitation_id: UUID | None = None,
+        *,
+        group_id: UUID | None = None,
+        concert_ids: set[UUID] | None = None,
     ) -> list[GigInvitation]: ...
 
     async def concerts_for_user(

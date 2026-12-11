@@ -19,6 +19,7 @@ SETTING_FIELDS = (
     "language",
     "reminders_enabled",
     "timing_coordinator_id",
+    "performance_visibility",
 )
 
 
@@ -26,7 +27,7 @@ def coordinator_value(identifier: UUID | None) -> str:
     return str(identifier) if identifier else ""
 
 
-def validate(values: dict[str, Any]) -> None:
+def validate(values: dict[str, Any], *, expected: bool = False) -> None:
     for field, value in values.items():
         if field == "setlist_style":
             require(value in ("mono", "article"), "input")
@@ -36,6 +37,8 @@ def validate(values: dict[str, Any]) -> None:
             require(type(value) is int and 0 <= value <= 86400, "pause_input")
         elif field == "timing_coordinator_id":
             require(isinstance(value, str) and (not value or str(UUID(value)) == value), "input")
+        elif field == "performance_visibility":
+            require(value in ("all", "own") or (expected and value is None), "input")
         else:
             require(type(value) is bool, "input")
 
@@ -90,7 +93,7 @@ class WorkspaceBandSettings:
         )
         assert isinstance(changes, dict) and isinstance(expected, dict)
         validate(changes)
-        validate(expected)
+        validate(expected, expected=True)
         return {"changes": changes, "expected": expected}
 
     async def apply(self, group_id: UUID, data: dict[str, Any]) -> None:
@@ -106,6 +109,15 @@ class WorkspaceBandSettings:
             "conflict",
         )
         changes = {key: value for key, value in data["changes"].items() if current(key) != value}
+        if "performance_visibility" in changes:
+            group.performance_visibility = changes["performance_visibility"]
+            record_activity(
+                self.store,
+                self.user,
+                "group_performance_visibility",
+                group_id,
+                visibility=group.performance_visibility,
+            )
         if "timing_coordinator_id" in changes:
             value = changes["timing_coordinator_id"]
             identifier = UUID(value) if value else None

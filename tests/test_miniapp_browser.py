@@ -690,7 +690,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.wait(
                     "document.querySelectorAll('.workspace-list button').length === 2"
                 )
-                await browser.click_named(".workspace-list a", "Новый год")
+                await browser.click_named(".performance-row h3", "Новый год")
                 await browser.wait(
                     "document.querySelector('.shared-setlist')?.innerText.includes('Комета')"
                 )
@@ -1181,6 +1181,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser_profile(browser, engine, origin)
                 await browser_band_settings(browser, engine, world.group.id, origin)
                 await browser_help(browser, engine, world.admin, origin)
+                await browser_performance_cards(browser, engine, world, origin)
                 await browser_onboarding(browser, engine, world.admin, origin)
                 await browser_empty_states(browser, engine, world.admin, origin)
                 await browser_band_trash(browser, engine, world.other.id, origin)
@@ -2292,6 +2293,9 @@ async def browser_band_settings(browser, engine, group_id, origin):
         "?.textContent === 'Прибраться в чате'"
     )
     await browser.click_named("#workspace-content button", "Изменить настройки")
+    assert await browser.js(
+        "document.getElementById('band-setting-performance_visibility').value === ''"
+    )
     await browser.call(
         "Emulation.setDeviceMetricsOverride",
         {
@@ -2328,6 +2332,7 @@ async def browser_band_settings(browser, engine, group_id, origin):
         document.getElementById('band-setting-language').value = 'en';
         document.getElementById('band-setting-default_pause_seconds').value = '13';
         document.getElementById('band-setting-reminders_enabled').value = 'false';
+        document.getElementById('band-setting-performance_visibility').value = 'all';
     """)
     await browser.click_named("dialog[open] button", "Сохранить настройки")
     await process_catalog_request(engine)
@@ -2337,7 +2342,7 @@ async def browser_band_settings(browser, engine, group_id, origin):
     )
     assert await browser.js("""
         const content = document.querySelector('#workspace-content');
-        ['Таблица Article', '13', 'English', 'Отключены']
+        ['Таблица Article', '13', 'English', 'Отключены', 'Все выступления']
             .every(value => content.innerText.includes(value))
     """)
     assert await browser.js("document.documentElement.lang === 'ru'")
@@ -2345,6 +2350,80 @@ async def browser_band_settings(browser, engine, group_id, origin):
     await browser.wait(
         "document.querySelector('[aria-current=page]')?.textContent === 'Прошедшие выступления'"
     )
+
+
+async def browser_performance_cards(browser, engine, world, origin):
+    from datetime import date
+
+    from conftest import invite_fixture_member
+
+    async with PostgresUnitOfWork(engine) as uow:
+        group = await Groups(uow.store, world.admin).create("Карточки выступлений", -1700)
+        member = await Groups(uow.store, world.member).register(group.id, "гитарист")
+        await uow.store.flush()
+        await Groups(uow.store, world.admin).decide_member(group.id, member.id, True)
+        lists = Setlists(uow.store, world.admin)
+        approved = await lists.create(group.id, date(2027, 2, 1), "Весенний концерт")
+        draft = await lists.create(
+            group.id, date(2027, 2, 2), "Фестиваль музыки на главной сцене старого города"
+        )
+        incoming = await lists.create(group.id, date(2027, 2, 3), "Приглашение на вечер")
+        from setlist_bot.application.catalog import Catalog
+
+        await Catalog(uow.store, world.admin).save(
+            group.id, {"title": "Песня для концерта", "duration_seconds": 180}
+        )
+        await lists.edit_songs(group.id, approved.id, 0, ["Песня для концерта"])
+        await lists.approve(group.id, approved.id, 1)
+        for event in (approved, draft):
+            await invite_fixture_member(uow.store, event, world.member)
+        await invite_fixture_member(uow.store, incoming, world.member, status="pending")
+    script = await browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": "window.Telegram.WebApp.initData = " + json.dumps(signed(actor=2))},
+    )
+    try:
+        await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1"})
+        await browser.click_named(".band-list a", group.name)
+        await browser.wait("document.querySelectorAll('.band-performances li').length === 3")
+        for width in (320, 390):
+            await browser.call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": True},
+            )
+            for theme in ("light", "dark"):
+                await browser.js(f"document.documentElement.dataset.theme = '{theme}'")
+                assert await browser.js("""
+                    (() => {
+                        const actions = [...document.querySelectorAll('.performance-setlist')];
+                        const mark = document.querySelector('.performance-mark.needs-answer');
+                        return actions.length === 2
+                            && actions[0].textContent.includes('Сет-лист утверждён')
+                            && actions[1].textContent.includes('Открыть редактор')
+                            && actions[0].offsetWidth === actions[1].offsetWidth
+                            && actions[0].offsetHeight === actions[1].offsetHeight
+                            && actions.every(action => action.offsetHeight >= 44)
+                            && mark.textContent === 'Ответить на приглашение'
+                            && getComputedStyle(mark).textDecorationLine === 'underline'
+                            && !mark.closest('li').querySelector('.performance-setlist')
+                            && document.documentElement.scrollWidth <= innerWidth;
+                    })()
+                """)
+                await browser.assert_button_text_fits()
+        await browser.js("document.documentElement.dataset.theme = 'light'")
+        await browser.js(
+            "document.querySelector('.needs-answer').closest('a').querySelector('h3').click()"
+        )
+        await browser.click_back("К выступлениям")
+        await browser.wait("!!document.querySelector('.needs-answer')")
+        await browser.js("document.querySelector('.needs-answer').closest('a').click()")
+        await browser.click_named("#workspace-content button", "✅ Подтвердить участие")
+        await browser.click_named("dialog[open] button", "Подтвердить")
+        await process_catalog_request(engine)
+        await browser.wait("document.querySelectorAll('.performance-setlist').length === 3")
+        assert await browser.js("!document.querySelector('.needs-answer')")
+    finally:
+        await browser.call("Page.removeScriptToEvaluateOnNewDocument", script)
 
 
 async def browser_draft_paste(browser, engine, world, origin):
@@ -2516,7 +2595,8 @@ async def browser_help(browser, engine, actor, origin):
     await browser.wait("document.querySelector('#help-question')?.getClientRects().length > 0")
     assert await browser.js("document.getElementById('workspace-home-footer').hidden")
     assert await browser.js(
-        "document.getElementById('help-forwarding').innerText.includes('получит поддержка')"
+        "document.getElementById('help-forwarding').innerText"
+        ".includes('передадим вопрос в поддержку')"
     )
     assert await browser.js(
         "document.querySelectorAll('details[name=workspace-help-topic]').length === 6"
@@ -2536,6 +2616,14 @@ async def browser_help(browser, engine, actor, origin):
     await browser.click_named("#help-search button", "На выступление")
     await browser.wait(
         "document.querySelector('#help-search')?.innerText.includes('Изменить состав выступления')"
+    )
+    await browser.js(
+        "document.querySelector('#help-question').value = 'Сколько спутников у Марса?'"
+    )
+    await browser.click_named("#help-search button", "Найти ответ")
+    await browser.wait(
+        "document.querySelector('#help-search')?.innerText"
+        ".includes('Спасибо! Мы передали ваш вопрос в поддержку.')"
     )
     await browser.assert_button_text_fits()
     await browser.click_named("#help-search button", "Связаться с поддержкой")

@@ -7,6 +7,7 @@ from setlist_bot.application.catalog import SONG_FIELDS, Catalog, song_data
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
 from setlist_bot.application.setlists import Setlists
+from setlist_bot.application.staffing import Staffing
 from setlist_bot.application.workspace_replacements import active_replacements
 from setlist_bot.application.workspace_roster import WorkspaceRoster
 from setlist_bot.application.workspace_setlists import revision_token
@@ -15,16 +16,27 @@ from setlist_bot.domain.concerts import concert_label, today
 from setlist_bot.domain.entities import (
     CatalogProposal,
     Concert,
+    GigInvitation,
     Group,
     Membership,
     Setlist,
     Song,
     SongAlias,
+    StaffReplacement,
     User,
+    now,
 )
+from setlist_bot.domain.participation import OPEN_INVITATIONS
 from setlist_bot.domain.rules import AppError, clock, flat_content, is_pause, totals
 
 PAGE_SIZE = 20
+INVITATION_PRIORITIES = {
+    "reconfirm": 0,
+    "pending": 1,
+    "accepted": 2,
+    "conditional": 3,
+    "confirmed": 4,
+}
 
 
 async def can_open_draft(groups: Groups, group_id: UUID) -> bool:
@@ -73,9 +85,10 @@ class Workspace:
         groups = Groups(self.store, self.user)
         group = await groups.access(group_id)
         can_edit = await can_open_draft(groups, group_id)
+        current = today()
         rows = await self.store.concerts_for_user(
             self.user.id,
-            today(),
+            current,
             offset=page * PAGE_SIZE,
             limit=PAGE_SIZE + 1,
             past=past,
@@ -91,12 +104,14 @@ class Workspace:
                     for row in await self.store.find(Membership, group_id=group_id)
                 ),
             }
-        event_ids = {event.id for event, _ in rows[:PAGE_SIZE]}
+        events = {event.id: event for event, _ in rows[:PAGE_SIZE]}
+        marks = await self.invitation_marks(group, events) if events and not past else {}
         approved = {
             row.concert_id
             for row in await self.store.find(Setlist, group_id=group_id, approved=True)
-            if row.concert_id in event_ids
+            if row.concert_id in events
         }
+        visible = await self.store.visible_concert_ids(self.user.id, group.id) if events else set()
         assigned = []
         if (
             member.role != "admin"
@@ -104,11 +119,12 @@ class Workspace:
             and not past
             and page == 0
         ):
-            visible = await self.store.visible_concert_ids(self.user.id, group_id)
+            if not events:
+                visible = await self.store.visible_concert_ids(self.user.id, group.id)
             assigned = [
                 event
                 for event in await self.store.find(Concert, group_id=group.id, deleted_at=None)
-                if event.date >= today() and event.id not in visible
+                if event.date >= current and event.id not in visible
             ]
             assigned.sort(key=lambda event: (event.date, event.id))
         return {
@@ -128,11 +144,57 @@ class Workspace:
                     "date": row.date.isoformat(),
                     "title": row.title,
                     "city": row.city,
-                    "approved": row.id in approved,
+                    "approved": row.id in approved and row.id in visible and not mark.get("answer"),
+                    "setlist_access": row.id in visible and not mark.get("answer"),
+                    **mark,
                 }
-                for row, _ in rows[:PAGE_SIZE]
+                for row in events.values()
+                for mark in (marks.get(row.id, {}),)
             ],
         }
+
+    async def invitation_marks(
+        self, group: Group, events: dict[UUID, Concert]
+    ) -> dict[UUID, dict[str, Any]]:
+        invitations: dict[UUID, GigInvitation] = {}
+        marks: dict[UUID, dict[str, Any]] = {}
+        personal = await self.store.personal_invitations(
+            self.user.id, group_id=group.id, concert_ids=set(events)
+        )
+        personal.sort(key=lambda row: (INVITATION_PRIORITIES.get(row.status, 5), row.id))
+        for invite in personal:
+            event = events[invite.concert_id]
+            if (
+                event.id not in invitations
+                and invite.status in OPEN_INVITATIONS | {"confirmed"}
+                and Staffing.valid(invite, event, group)
+            ):
+                invitations[event.id] = invite
+        if not invitations:
+            return marks
+        replacements = {
+            row.source_id: row
+            for row in await self.store.find(StaffReplacement, group_id=group.id, status="pending")
+            if row.concert_id in events and row.expires_at > now()
+        }
+        for event_id, invite in invitations.items():
+            state = invite.status
+            if state == "confirmed":
+                replacement = replacements.get(invite.id)
+                if not replacement or not any(
+                    candidate.replacement_id == replacement.id
+                    and candidate.status == "accepted"
+                    and Staffing.valid(candidate, events[event_id], group)
+                    for candidate in await self.store.roster_invitations(group.id, event_id)
+                ):
+                    continue
+                state = "accepted"
+            marks[event_id] = {
+                "invitation": str(invite.id),
+                "invitation_status": state,
+                "answer": state in ("reconfirm", "pending"),
+            }
+        return marks
 
     async def performance(self, group_id: UUID, performance_id: UUID) -> dict[str, Any]:
         groups = Groups(self.store, self.user)

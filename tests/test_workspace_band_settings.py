@@ -53,13 +53,14 @@ async def test_band_settings_reuse_telegram_rules_and_leave_existing_setlists_in
             "reminders_enabled": False,
             "timing_coordinator_id": str(world.member.id),
         }
-        payload = request(session, initial["settings"], changes)
+        payload = request(session, {key: initial["settings"][key] for key in changes}, changes)
         queued = await post(client, 1, OP, payload)
         assert await post(client, 1, OP, payload) == queued
         receipt = await process(client, engine, 1, session, queued)
         assert await post(client, 1, OP, payload) == receipt
         updated = await get(client, 1, "band_settings", band=band)
-        assert updated["language"] == "ru" and updated["settings"] == changes
+        assert updated["language"] == "ru"
+        assert updated["settings"] == {**changes, "performance_visibility": None}
         other = await get(client, 1, "band_settings", band=str(world.other.id))
         assert other["settings"] == initial["settings"]
         member_view = await get(client, 2, "performances", band=band)

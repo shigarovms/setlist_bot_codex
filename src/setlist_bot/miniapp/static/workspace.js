@@ -52,11 +52,15 @@ const copy = withBotLabels("workspace", {
     importSongs: "Импорт таблицы", adminOnly: "Импорт доступен администратору коллектива.",
     performance: "Выступление", shared: "Общий сет-лист", approvedVersion: "Утверждён", workingVersion: "В работе",
     approvedSetlist: "Сет-лист утверждён",
+    pendingInvitation: "Ответить на приглашение", reconfirmInvitation: "Подтвердить новую дату",
+    tentativeInvitation: "Участие под вопросом", replacementInvitation: "Подмена ждёт утверждения",
     published: "Ваш вариант отправлен в чат коллектива. Администратор увидит его в разделе «Запросы участников».",
     version: "Версия", total: "Итого", planned: "План", noEntries: "В общем сет-листе пока нет песен.", pause: "Пауза",
   },
   en: {
     approvedSetlist: "Setlist approved",
+    pendingInvitation: "Respond to invitation", reconfirmInvitation: "Confirm the new date",
+    tentativeInvitation: "Participation is tentative", replacementInvitation: "Replacement awaiting approval",
     menu: "Menu", pastPerformances: "Past performances", performanceActions: "Actions", scheduleOptions: "Settings", addInBulk: "Add in bulk", close: "Close",
     participants: "Participants",
     published: "Your version was sent to the band chat. An admin will see it in Participant Requests.",
@@ -239,11 +243,18 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   const fromProfile = profile || workspaceParams.get("schedule_from") === "profile";
   const scheduleOrigin = fromProfile ? "&schedule_from=profile" : "";
   const scheduleParent = () => fromProfile ? profileUrl() : homeUrl();
+  const invitationBand = workspaceParams.get("from_band");
+  const invitationPast = workspaceParams.get("band_past") === "1" ? "1" : "0";
+  const invitationPage = Number(workspaceParams.get("band_page")) || 0;
+  const bandInvitationParent = invitationBand && bandUrl(invitationBand, invitationPast, invitationPage);
+  const invitationOrigin = (id, pastPage, index) =>
+    `&${new URLSearchParams({ from_band: id, band_past: pastPage, band_page: index })}`;
   function gigsUrl(section = "schedule", index = 0, invitation = null, setlist = false) {
     const target = new URLSearchParams({ view: "my-gigs", section });
     if (invitation) target.set("invitation", invitation);
     if (setlist) target.set("setlist", "1");
-    return `${bandUrl(null, "0", index)}&${target}${scheduleOrigin}`;
+    const origin = invitation && invitationBand ? invitationOrigin(invitationBand, invitationPast, invitationPage) : "";
+    return `${bandUrl(null, "0", index)}&${target}${scheduleOrigin}${origin}`;
   }
   const timingBack = () => workspaceParams.get("invitation")
     ? gigsUrl(gigSection, page, workspaceParams.get("invitation"))
@@ -260,6 +271,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (fromInbox) return [inboxLabel(language, "back"), allInboxUrl()];
     if (gigs) {
       if (gigSetlist) return [gigLabel(language, "back"), gigsUrl(gigSection, page, gigInvitation)];
+      if (gigInvitation && bandInvitationParent) return [t("performances"), bandInvitationParent];
       if (gigInvitation) return [gigLabel(language, "title"), gigsUrl(gigSection, page)];
       if (scheduleSettings || ["managed", "invitations"].includes(gigSection))
         return [gigLabel(language, "title"), gigsUrl()];
@@ -727,8 +739,9 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       invitationUrl: (id, status) => gigSection === "history" && status !== "confirmed"
         ? null : gigsUrl(gigSection, page, id),
       setlistUrl: gigsUrl(gigSection, page, gigInvitation, true),
-      timingUrl: row => `${bandUrl(row.band_id, "0", page)}&view=timing&performance=${row.performance}&invitation=${row.id}&section=${gigSection}${scheduleOrigin}`,
+      timingUrl: row => `${bandUrl(row.band_id, "0", page)}&view=timing&performance=${row.performance}&invitation=${row.id}&section=${gigSection}${scheduleOrigin}${invitationBand ? invitationOrigin(invitationBand, invitationPast, invitationPage) : ""}`,
       historyUrl: gigsUrl("history"),
+      returnUrl: bandInvitationParent,
       request: gigApi, options: () => api("export_options", { invitation: gigInvitation }),
       requestFor: invitation => (operation, payload, method) => gigApi(operation, payload, method, invitation),
       managedUrl: row => `${performanceUrl(row.band_id, row.id, "0", 0)}&from=managed&managed_page=${page}${scheduleOrigin}`,
@@ -787,22 +800,32 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       content.append(assigned);
     }
     if (!starting && !data.performances.length && !status.textContent) status.textContent = t("noPerformances");
-    const list = element("ul", "", { class: "workspace-list" });
+    const list = element("ul", "", { class: "workspace-list band-performances" });
+    const invitationLabels = {
+      pending: "pendingInvitation", reconfirm: "reconfirmInvitation",
+      conditional: "tentativeInvitation", accepted: "replacementInvitation",
+    };
     for (const row of data.performances) {
       const item = element("li", "");
       const dateLabel = dateText(row.date);
-      const name = element("h3", "");
-      name.append(element("a", row.title || dateLabel, { href: performanceUrl(band, row.id, past, page) }));
-      item.append(name);
-      item.append(element("p", [row.title ? dateLabel : "", row.city].filter(Boolean).join(" · ")));
-      if (row.approved) {
+      const eventUrl = performanceUrl(band, row.id, past, page);
+      const href = row.invitation ? gigsUrl("invitations", 0, row.invitation) + invitationOrigin(band, past, page) : eventUrl;
+      const card = element("a", "", { class: "performance-row", href });
+      card.append(element("h3", row.title || dateLabel),
+        element("span", [row.title ? dateLabel : "", row.city].filter(Boolean).join(" · "), { class: "performance-date" }));
+      const label = invitationLabels[row.invitation_status];
+      card.append(label
+        ? element("span", t(label), { class: `performance-mark${row.answer ? " needs-answer" : ""}` })
+        : element("span", "›", { class: "performance-mark", "aria-hidden": "true" }));
+      item.append(card);
+      if (row.setlist_access && row.approved) {
         const link = element("a", "", {
-          href: `${performanceUrl(band, row.id, past, page)}#shared-list`, class: "approved-setlist status-ready",
+          href: `${eventUrl}#shared-list`, class: "performance-setlist approved-setlist status-ready",
         });
         link.append(element("span", "✓", { "aria-hidden": "true" }), t("approvedSetlist"));
         item.append(link);
-      } else if (data.can_edit_draft) {
-        const button = element("button", t("draft"), { type: "button" });
+      } else if (row.setlist_access && data.can_edit_draft) {
+        const button = element("button", t("draft"), { type: "button", class: "performance-setlist" });
         button.addEventListener("click", () => openDraft(row.id, button));
         item.append(button);
       }

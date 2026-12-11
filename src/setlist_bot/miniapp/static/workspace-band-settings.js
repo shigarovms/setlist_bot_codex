@@ -10,6 +10,12 @@ const words = withBotLabels("workspace-band-settings", {
     pause: "Пауза по умолчанию, сек.", pauseHint: "Применяется к новым выступлениям.",
     language: "Язык сообщений в чате", reminders: "Напоминания о неутверждённых сет-листах",
     timing: "Тайминг", coordinator: "Ответственный за тайминг", defaultCoordinator: "Владелец коллектива",
+    performances: "Выступления", visibility: "Что видит постоянная команда",
+    allPerformances: "Все выступления", ownPerformances: "Только свои участия",
+    legacyVisibility: "Текущий доступ",
+    allHint: "Команда видит все выступления коллектива, включая те, на которые участника не приглашали.",
+    ownHint: "Команда видит свои участия и действующие приглашения.",
+    legacyHint: "Действующие правила сохраняются до первого выбора.",
     reminderTime: "Бот напоминает накануне выступления с 14:00 до 15:00 по Москве.",
     enabled: "Включены", disabled: "Отключены", save: "Сохранить настройки",
     close: "Закрыть", check: "Проверить результат", busy: "Сохраняем настройки…",
@@ -23,6 +29,12 @@ const words = withBotLabels("workspace-band-settings", {
     admins: "Admins only", pause: "Default pause in seconds", pauseHint: "Applies to new performances.",
     language: "Chat message language", reminders: "Reminders about unapproved setlists",
     timing: "Schedule", coordinator: "Schedule coordinator", defaultCoordinator: "Band owner",
+    performances: "Performances", visibility: "What the permanent team can see",
+    allPerformances: "All performances", ownPerformances: "Only their own performances",
+    legacyVisibility: "Current access",
+    allHint: "The team can see all band performances, including those they were not invited to.",
+    ownHint: "The team can see their own bookings and active invitations.",
+    legacyHint: "Current access stays in effect until you choose a setting.",
     reminderTime: "The bot sends a reminder the day before the performance, from 14:00 to 15:00 Moscow time.",
     enabled: "Enabled", disabled: "Disabled", save: "Save settings", close: "Close",
     check: "Check result", busy: "Saving settings…", done: "Band settings saved.",
@@ -46,6 +58,11 @@ export function showBandSettings({ root, data, language, request, refresh, statu
   if (current.timing_coordinator_id && !coordinators[current.timing_coordinator_id])
     coordinators[current.timing_coordinator_id] = t.defaultCoordinator;
   const timingFields = [["timing_coordinator_id", t.coordinator, coordinators]];
+  const performanceFields = [["performance_visibility", t.visibility, {
+    ...(current.performance_visibility === null ? { "": t.legacyVisibility } : {}),
+    all: t.allPerformances,
+    own: t.ownPerformances,
+  }, value => ({ all: t.allHint, own: t.ownHint })[value] ?? t.legacyHint]];
   const styleChoices = { article: t.article, mono: t.mono };
   const contributorChoices = { false: t.everyone, true: t.admins };
   const languageChoices = { ru: "Русский", en: "English" };
@@ -66,6 +83,7 @@ export function showBandSettings({ root, data, language, request, refresh, statu
   }
   appendSummary(t.setlists, setlistFields);
   if (data.admin) {
+    appendSummary(t.performances, performanceFields);
     appendSummary(t.timing, timingFields);
     appendSummary(t.chat, chatFields);
   }
@@ -73,9 +91,9 @@ export function showBandSettings({ root, data, language, request, refresh, statu
   function appendSummary(heading, fields) {
     const summary = el("dl", "", { class: "song-details" });
     for (const [key, label, choices, hint] of fields) {
-      const value = choices ? choices[String(current[key])] : current[key];
+      const value = choices ? choices[String(current[key] ?? "")] : current[key];
       const row = el("dd", value);
-      if (hint) row.append(el("br"), el("small", hint));
+      if (hint) row.append(el("br"), el("small", typeof hint === "function" ? hint(current[key]) : hint));
       summary.append(el("dt", label), row);
     }
     root.append(el("h3", heading), summary);
@@ -87,7 +105,9 @@ export function showBandSettings({ root, data, language, request, refresh, statu
     });
     const form = el("form", "", { class: "import-fields" });
     const controls = new Map();
-    for (const [section, fields] of [[t.setlists, setlistFields], [t.timing, timingFields], [t.chat, chatFields]]) {
+    for (const [section, fields] of [
+      [t.setlists, setlistFields], [t.performances, performanceFields], [t.timing, timingFields], [t.chat, chatFields],
+    ]) {
       const fieldset = el("fieldset", "", { class: "import-fields" });
       fieldset.append(el("legend", section));
       for (const [key, label, choices, hint] of fields) {
@@ -95,13 +115,18 @@ export function showBandSettings({ root, data, language, request, refresh, statu
         const control = choices ? el("select", "", { id })
           : el("input", "", { id, type: "number", min: "0", max: "86400", step: "1", required: "" });
         for (const [value, title] of Object.entries(choices ?? {}))
-          control.append(el("option", title, { value }));
-        control.value = String(current[key]);
+          control.append(el("option", title, {
+            value, ...(key === "performance_visibility" && !value ? { disabled: "" } : {}),
+          }));
+        control.value = String(current[key] ?? "");
         controls.set(key, control);
         fieldset.append(el("label", label, { for: id }), control);
         if (hint) {
           control.setAttribute("aria-describedby", `${id}-hint`);
-          fieldset.append(el("small", hint, { id: `${id}-hint` }));
+          const note = el("small", typeof hint === "function" ? hint(control.value) : hint, { id: `${id}-hint` });
+          fieldset.append(note);
+          if (typeof hint === "function")
+            control.addEventListener("change", () => { note.textContent = hint(control.value); });
         }
       }
       form.append(fieldset);
@@ -115,7 +140,8 @@ export function showBandSettings({ root, data, language, request, refresh, statu
       for (const [key, control] of controls) {
         const previous = current[key];
         const value = typeof previous === "boolean" ? control.value === "true"
-          : typeof previous === "number" ? control.valueAsNumber : control.value;
+          : typeof previous === "number" ? control.valueAsNumber
+          : previous === null && !control.value ? null : control.value;
         if (previous === value) continue;
         expected[key] = previous;
         changes[key] = value;

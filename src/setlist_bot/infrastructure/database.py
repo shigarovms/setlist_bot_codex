@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import date, datetime
 from types import TracebackType
 from typing import Any, cast
@@ -48,14 +49,12 @@ metadata = MetaData(
 
 
 def current_invitation(
-    concerts: Table, user_id: UUID, *, confirmed_only: bool = False
+    concerts: Table, user_id: UUID, *, open_statuses: Collection[str] = OPEN_INVITATIONS
 ) -> Select[tuple[UUID]]:
     invites = metadata.tables["gig_invitations"]
     status = invites.c.status == "confirmed"
-    if not confirmed_only:
-        status = or_(
-            status, invites.c.status.in_(OPEN_INVITATIONS) & (invites.c.expires_at > e.now())
-        )
+    if open_statuses:
+        status = or_(status, invites.c.status.in_(open_statuses) & (invites.c.expires_at > e.now()))
     return (
         select(invites.c.id)
         .where(
@@ -71,22 +70,39 @@ def current_invitation(
 
 
 def performance_access(
-    concerts: Table, user_id: UUID, *, admin_only: bool = False
+    concerts: Table, user_id: UUID, *, admin_only: bool = False, directory: bool = False
 ) -> ColumnElement[bool]:
-    members = metadata.tables["memberships"]
-    admin = exists(
+    members, groups = (metadata.tables[name] for name in ("memberships", "groups"))
+    active = (
         select(members.c.user_id)
         .where(
             members.c.group_id == concerts.c.group_id,
             members.c.user_id == user_id,
             members.c.status == "active",
-            members.c.role == "admin",
         )
         .correlate(concerts)
     )
+    admin = exists(active.where(members.c.role == "admin"))
     if admin_only:
         return admin
-    return or_(admin, exists(current_invitation(concerts, user_id)))
+    visibility = (
+        select(groups.c.performance_visibility)
+        .where(groups.c.id == concerts.c.group_id)
+        .correlate(concerts)
+        .scalar_subquery()
+    )
+    active_member = exists(active)
+    all_events = active_member & (visibility == "all")
+    invitations = exists(current_invitation(concerts, user_id))
+    if directory:
+        return or_(admin, all_events, invitations)
+    legacy_or_guest = or_(visibility.is_(None), ~active_member)
+    return or_(
+        admin,
+        all_events,
+        exists(current_invitation(concerts, user_id, open_statuses=("conditional",))),
+        legacy_or_guest & invitations,
+    )
 
 
 mapper_registry = registry(metadata=metadata)
@@ -163,6 +179,7 @@ table(
     col("owner_id", Uuid, ForeignKey("users.id"), nullable=True),
     col("reminders_enabled", Boolean, server_default="true"),
     col("timing_coordinator_id", Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
+    col("performance_visibility", String(10).evaluates_none(), nullable=True, server_default="own"),
     col("name", String(200)),
     col("language", String(2)),
     col("default_pause_seconds", Integer),
@@ -171,6 +188,7 @@ table(
     col("lifecycle_version", Integer),
     CheckConstraint("default_pause_seconds BETWEEN 0 AND 86400", name="default_pause"),
     CheckConstraint("setlist_style IN ('mono', 'article')", name="setlist_style"),
+    CheckConstraint("performance_visibility IN ('all', 'own')", name="performance_visibility"),
 )
 table(
     e.Membership,
@@ -856,13 +874,23 @@ class PostgresStore:
         return await self._invitation_projection(group_id=group_id, concert_id=concert_id)
 
     async def personal_invitations(
-        self, user_id: UUID, invitation_id: UUID | None = None
+        self,
+        user_id: UUID,
+        invitation_id: UUID | None = None,
+        *,
+        group_id: UUID | None = None,
+        concert_ids: set[UUID] | None = None,
     ) -> list[e.GigInvitation]:
+        filters = {"user_id": user_id}
         if invitation_id is not None:
-            return await self._invitation_projection(user_id=user_id, id=invitation_id)
-        return await self._invitation_projection(user_id=user_id)
+            filters["id"] = invitation_id
+        if group_id is not None:
+            filters["group_id"] = group_id
+        return await self._invitation_projection(concert_ids=concert_ids, **filters)
 
-    async def _invitation_projection(self, **filters: UUID) -> list[e.GigInvitation]:
+    async def _invitation_projection(
+        self, *, concert_ids: set[UUID] | None = None, **filters: UUID
+    ) -> list[e.GigInvitation]:
         invites = metadata.tables["gig_invitations"]
         columns = (
             "id",
@@ -881,6 +909,8 @@ class PostgresStore:
         query = select(*(invites.c[column] for column in columns)).where(
             *(invites.c[key] == value for key, value in filters.items())
         )
+        if concert_ids is not None:
+            query = query.where(invites.c.concert_id.in_(concert_ids))
         rows = (await self.session.execute(query)).mappings()
         return [e.GigInvitation(**row) for row in rows]
 
@@ -902,7 +932,12 @@ class PostgresStore:
             .select_from(concerts)
             .join(groups, concerts.c.group_id == groups.c.id)
             .where(
-                performance_access(concerts, user_id, admin_only=admin_only),
+                performance_access(
+                    concerts,
+                    user_id,
+                    admin_only=admin_only,
+                    directory=group_id is not None and not past,
+                ),
                 groups.c.deleted_at.is_(None),
                 concerts.c.deleted_at.is_(None),
                 ~upcoming if past else upcoming,

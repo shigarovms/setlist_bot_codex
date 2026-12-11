@@ -1210,8 +1210,7 @@ pre {
 }
 .readiness-toggle.status-pending { color: var(--danger); }
 .performance-readiness .workspace-list li { display: grid; padding: 0; border: 0; background: transparent; }
-#workspace-home .performance-readiness .workspace-list a,
-#workspace-home a.approved-setlist {
+#workspace-home .performance-readiness .workspace-list a {
   padding: 9px 10px;
   min-block-size: 44px;
   border: 1px solid transparent;
@@ -1219,12 +1218,6 @@ pre {
   font-size: 14px;
   text-decoration: none;
   line-height: 1.25;
-}
-#workspace-home a.approved-setlist {
-  width: max-content;
-  gap: var(--control-gap);
-  padding-inline: 12px;
-  font-size: inherit;
 }
 #workspace-home a.status-ready {
   background: rgba(42, 160, 85, .15);
@@ -1234,8 +1227,51 @@ pre {
   background: rgba(213, 64, 69, .12);
   border-color: rgba(213, 64, 69, .27);
 }
-.approved-setlist span { color: #207b43; font-weight: 750; }
-:root[data-theme="dark"] .approved-setlist span { color: #78dba1; }
+#workspace-home .band-performances li { padding: 0; min-inline-size: 0; }
+#workspace-home .performance-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: 3px var(--control-gap);
+  min-block-size: 58px;
+  padding: 9px 11px;
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+.performance-row h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.performance-date, .performance-mark { color: var(--hint); font-size: 13px; }
+.performance-mark { justify-self: end; text-align: right; }
+.performance-mark.needs-answer {
+  color: var(--danger);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 650;
+}
+#workspace-home .performance-setlist {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--control-gap);
+  inline-size: calc(100% - 18px);
+  min-block-size: 44px;
+  margin: 0 9px 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 72%, var(--panel));
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+}
+#workspace-home a.performance-setlist.approved-setlist { color: #176541; }
+:root[data-theme="dark"] #workspace-home a.performance-setlist.approved-setlist { color: #a4e6be; }
 
 /* Band onboarding: shared tap targets in sheets and full pages. */
 #workspace-home .first-steps .new-band {

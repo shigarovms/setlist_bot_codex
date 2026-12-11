@@ -64,14 +64,14 @@ class Support:
 
     async def report_unanswered_question(
         self, question: str, *, source: str, signed_username: str | None
-    ) -> None:
+    ) -> bool:
         normalized = " ".join(question.casefold().split()).rstrip("?!.,")
         if not any(char.isalnum() for char in normalized):
-            return
+            return False
         identifier = uuid5(self.user.id, f"help-miss:{now().date()}:{normalized}")
         await self.store.lock_chat(self.user.telegram_id)
         if await self.store.exists(Outbox, id=identifier):
-            return
+            return True
         person = (
             replace(self.user, username=signed_username)
             if signed_username is not None
@@ -91,6 +91,7 @@ class Support:
                 buttons=[[str(self.user.telegram_id), url]] if url else [],
             )
         )
+        return True
 
     async def submit(self, text: str, *, source: str = "telegram") -> bool:
         rows = await self.store.find(SupportSettings, key="main")

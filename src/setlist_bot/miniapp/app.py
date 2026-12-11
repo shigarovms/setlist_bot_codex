@@ -331,7 +331,7 @@ async def api(request: web.Request) -> web.Response:
                 question = workspace_support_text(payload.get("question"))
                 result = search_view(user.language, question)
                 if result["kind"] == "unknown":
-                    await Support(uow.store, user).report_unanswered_question(
+                    result["reported"] = await Support(uow.store, user).report_unanswered_question(
                         question,
                         source="browser" if actor is None else "miniapp",
                         signed_username=signed_username,

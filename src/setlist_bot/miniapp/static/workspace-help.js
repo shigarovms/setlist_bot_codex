@@ -7,10 +7,11 @@ const words = withBotLabels("workspace-help", {
     question: "Ваш вопрос", lookup: "Найти ответ",
     example: "Например, как скачать PDF?",
     searching: "Ищем ответ в справке…",
-    forwarding: "Если в справке нет ответа, вопрос и ваш профиль Telegram получит поддержка.",
+    forwarding: "Если в справке пока нет ответа, мы передадим вопрос в поддержку.",
     where: "Куда хотите пригласить человека?", invite: ["В постоянную команду", "На выступление"],
     choose: "Какой вопрос ближе к вашему?",
     unknown: "В справке пока нет ответа на этот вопрос. Попробуйте уточнить, что хотите сделать, или напишите в поддержку.",
+    forwarded: "Спасибо! Мы передали ваш вопрос в поддержку.",
     refine: "Уточнить вопрос", another: "Задать другой вопрос",
     helped: "Помогло", thanks: "Спасибо! Если понадобится, можно задать ещё вопрос.",
     prompt: "Что произошло? Если можете, укажите экран, кнопку и текст ошибки.",
@@ -26,10 +27,11 @@ const words = withBotLabels("workspace-help", {
     question: "Your question", lookup: "Find an answer",
     example: "For example, how do I download a PDF?",
     searching: "Searching help…",
-    forwarding: "If there is no answer in help, support will receive your question and Telegram profile.",
+    forwarding: "If we can’t find an answer here, we’ll forward your question to support.",
     where: "Where would you like to invite them?", invite: ["To the permanent team", "To a performance"],
     choose: "Which question is closest to yours?",
     unknown: "The help library has no answer for this yet. Try a more specific question or contact support.",
+    forwarded: "Thank you! We’ve forwarded your question to support.",
     refine: "Refine question", another: "Ask another question",
     helped: "That helped", thanks: "Thanks! You can ask another question any time.",
     prompt: "What happened? If you can, mention the screen, button and error message.",
@@ -117,7 +119,8 @@ export function showHelp({ root, topics, language, search, request, status }) {
         return;
       }
       const actions = el("div", "", { class: "workspace-nav workspace-options" });
-      const message = found.kind === "invite" ? t.where : found.kind === "choices" ? t.choose : t.unknown;
+      const message = found.kind === "invite" ? t.where : found.kind === "choices" ? t.choose
+        : found.reported ? t.forwarded : t.unknown;
       found.articles.forEach((row, index) =>
         actions.append(button(found.kind === "invite" ? t.invite[index] : row.question, () => showAnswer(row))));
       if (found.kind !== "invite") actions.append(button(t.refine, () => openQuestion()));

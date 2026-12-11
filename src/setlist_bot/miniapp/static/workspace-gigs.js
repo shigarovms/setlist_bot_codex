@@ -54,7 +54,7 @@ function button(label, click, primary = false) {
   return node;
 }
 
-export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, timingUrl, historyUrl, request, requestFor, managedUrl, options, refresh, status }) {
+export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, timingUrl, historyUrl, returnUrl, request, requestFor, managedUrl, options, refresh, status }) {
   const t = words[language];
   const statusLabel = value => t[value === "confirmed" ? "confirmedStatus" : value] || t.inactive;
 
@@ -66,7 +66,7 @@ export function showGigs({ root, data, language, dateText, invitationUrl, setlis
     const payload = { answer, version: row.version };
     function complete(result) {
       panel.dialog.close();
-      if (result.invitation_status === "declined") location.assign(historyUrl);
+      if (returnUrl || result.invitation_status === "declined") location.assign(returnUrl || historyUrl);
       else return refresh().then(() => status(t.done));
     }
     function failed(result) {

@@ -142,16 +142,20 @@ async def test_unanswered_search_reaches_support_once_per_user_and_question(engi
                 for text in (question, question)
             )
         ):
-            assert response.status == 200 and (await response.json())["kind"] == "unknown"
+            assert response.status == 200
+            result = await response.json()
+            assert result["kind"] == "unknown" and result["reported"]
         duplicate = await post(client, 2, "help_search", {"question": question.upper() + "  "})
-        assert duplicate["kind"] == "unknown"
+        assert duplicate["kind"] == "unknown" and duplicate["reported"]
         choices = await post(
             client,
             2,
             "help_search",
             {"question": "Как назначить администратора? Как изменить владельца?"},
         )
-        assert choices["kind"] == "choices"
+        assert choices["kind"] == "choices" and "reported" not in choices
+        punctuation = await post(client, 2, "help_search", {"question": "???"})
+        assert punctuation["kind"] == "unknown" and not punctuation["reported"]
         another_user = await post(client, 3, "help_search", {"question": question})
         assert another_user["kind"] == "unknown"
 
