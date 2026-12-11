@@ -263,7 +263,7 @@ async def browser_editor_layout(browser):
         )
         if height < 500:
             assert await browser.js(
-                "getComputedStyle(document.querySelector('footer')).position"
+                "getComputedStyle(document.querySelector('#editor footer')).position"
             ) == ("static")
         await browser.assert_button_text_fits()
         await browser.assert_button_rows("#editor footer")
@@ -1119,7 +1119,10 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.querySelectorAll('.workspace-list button').length === 2"
                 )
                 await browser.click_menu("Репертуар")
-                await browser.wait("document.querySelectorAll('.workspace-list a').length === 2")
+                await browser.wait(
+                    "!!document.getElementById('repertoire-query') && "
+                    "document.querySelectorAll('.workspace-list a').length === 2"
+                )
                 await browser.js("""
                     document.getElementById('repertoire-query').value = 'Kometa';
                     document.querySelector('.workspace-search').requestSubmit();
