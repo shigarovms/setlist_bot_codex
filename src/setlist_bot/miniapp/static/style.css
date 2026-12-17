@@ -421,6 +421,27 @@ input[type="radio"][name="draft-paste-mode"] {
 .performance-actions, .performance-actions button { width: 100%; }
 .performance-actions { display: grid; gap: var(--control-gap); }
 .performance-form .import-fields, .performance-form select { width: 100%; }
+.performance-create-field {
+  display: grid;
+  grid-template-columns: clamp(88px, 34%, 110px) minmax(0, 1fr);
+  align-items: center;
+  gap: 3px var(--control-gap);
+  inline-size: 100%;
+}
+.performance-create-field > label { margin: 0; }
+.performance-create-field > small { grid-column: 2; color: var(--hint); }
+.performance-create-field > :is(input, select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 44px;
+  min-block-size: 44px;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: var(--panel);
+  line-height: 1.25;
+}
+.performance-create-field > textarea { padding-block: 10px; resize: none; }
+.performance-create-field > input[type="date"] { -webkit-min-logical-width: 0; }
 .performance-band { margin: 0 0 4px; color: var(--hint); font-size: 14px; font-weight: 400; }
 header h1.performance-title { font-size: clamp(23px, 6vw, 28px); }
 .performance-meta { color: var(--hint); margin-block: 4px var(--control-gap); }
@@ -947,6 +968,44 @@ dialog.keyboard-focus[open]:focus-within {
   border-radius: 18px;
 }
 dialog.keyboard-focus[open]::after {
+  content: "";
+  display: block;
+  block-size: var(--visible-height, 100dvh);
+  pointer-events: none;
+}
+.performance-create-dialog[open]:has(.performance-form) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.performance-create-dialog :is(.performance-dialog-body, .performance-form) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.performance-create-scroll {
+  min-block-size: 0;
+  margin-inline: -4px;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.performance-create-scroll > fieldset { justify-items: stretch; }
+.performance-create-dialog .sheet-heading,
+.performance-create-dialog .performance-form > .performance-actions { flex: none; }
+.performance-create-dialog .performance-form > .performance-actions {
+  margin-block-start: 7px;
+  padding-block-start: 7px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.performance-create-dialog .performance-dialog-body + p:empty { display: none; }
+.performance-create-dialog.keyboard-focus[open]:has(.performance-create-scroll)::after {
+  content: none;
+}
+.performance-create-dialog.keyboard-focus[open] .performance-create-scroll::after {
   content: "";
   display: block;
   block-size: var(--visible-height, 100dvh);

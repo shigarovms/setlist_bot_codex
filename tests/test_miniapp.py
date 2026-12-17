@@ -313,6 +313,34 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
                 assert words[language]["workspace-export"]["pdf"] == tr(language, "export_button")
             assert (await client.get("/miniapp/.env")).status == 404
             assert (await client.get("/healthz")).status == 200
+            first_visit = {
+                **headers,
+                "Authorization": "tma "
+                + signed(
+                    start_param="ws_join_" + world.group.id.hex,
+                    chat_type="supergroup",
+                    user=json.dumps({"id": 101, "first_name": "Алекс"}),
+                ),
+            }
+            band_scope = {"band": str(world.group.id)}
+            form = await client.get(
+                "/miniapp/api/onboarding", params=band_scope, headers=first_visit
+            )
+            assert form.status == 200, await form.text()
+            assert (await form.json())["name"] == "Алекс"
+            application = await client.post(
+                "/miniapp/api/onboarding_action",
+                json={
+                    **band_scope,
+                    "request": str(uuid4()),
+                    "action": "join",
+                    "name": "Алекс",
+                    "roles": "Гитара",
+                },
+                headers=first_visit,
+            )
+            assert application.status == 200, await application.text()
+            assert (await application.json())["status"] == "queued"
             queue = await client.get(
                 "/miniapp/api/repertoire_proposals",
                 params={"band": str(world.group.id)},

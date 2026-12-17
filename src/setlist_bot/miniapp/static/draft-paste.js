@@ -1,4 +1,5 @@
 import { clock } from "./model.js";
+import { pollRequest } from "./workspace-request-dialog.js";
 
 const copy = {
   ru: {
@@ -9,6 +10,10 @@ const copy = {
     review: "Проверка сет-листа", picked: "Песен подобрано", clarify: "Уточнить", skipped: "Пропущено",
     similar: "Есть похожие песни", missing: "Песня не найдена",
     lookup: "Найти в репертуаре", search: "Поиск по репертуару",
+    create: "Создать новую песню", remember: "Запомнить вариант как алиас",
+    aliasApproval: "Алиас станет доступен после одобрения администратором.",
+    songProposed: "Песню отправили на согласование. Пока можно выбрать другую песню или пропустить строку.",
+    savingAliases: "Сохраняем алиасы…", checkAliases: "Проверить сохранение алиасов",
     noResults: "Совпадений нет.", searchError: "Не удалось выполнить поиск.", retry: "Повторить",
     skip: "Пропустить", restore: "Вернуть строку", change: "Поменять",
     preview: "Посмотреть весь список", mode: "В черновике уже есть позиции",
@@ -26,6 +31,10 @@ const copy = {
     review: "Review setlist", picked: "Songs matched", clarify: "To review", skipped: "Skipped",
     similar: "Similar songs found", missing: "Song not found",
     lookup: "Find in repertoire", search: "Search the repertoire",
+    create: "Create a new song", remember: "Remember this name as an alias",
+    aliasApproval: "The alias will be available after an administrator approves it.",
+    songProposed: "The song was submitted for approval. You can choose another song or skip this entry for now.",
+    savingAliases: "Saving aliases…", checkAliases: "Check alias status",
     noResults: "No matches.", searchError: "Search failed.", retry: "Retry",
     skip: "Skip", restore: "Restore entry", change: "Change",
     preview: "View full list", mode: "Your draft already has entries",
@@ -46,7 +55,7 @@ function el(tag, label, attributes = {}) {
 
 export function draftPasteLabel(language) { return copy[language].paste; }
 
-export function draftPaste({ root, language, request, draftSize, apply, close }) {
+export function draftPaste({ root, language, request, draftSize, createSong, canEditCatalog, apply, close }) {
   const t = copy[language];
   const title = el("h1", t.paste, { tabindex: "-1" });
   const backLabel = el("span", t.backDraft);
@@ -89,7 +98,7 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
   review.append(summary, issues, preview, mode, help, applyButton);
   root.append(heading, form, review);
 
-  let page = "", rows = [], pending = null, searching = null;
+  let page = "", rows = [], pending = null, searching = null, aliasAttempt = null, applying = false;
   function navigate(next) {
     page = next;
     root.hidden = false;
@@ -103,6 +112,8 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
   }
   function back() {
     if (!page) return false;
+    if (applying) return true;
+    if (aliasAttempt) { leave(false); return true; }
     if (page === "review") navigate("text");
     else leave(false);
     return true;
@@ -114,6 +125,10 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
     root.hidden = true;
     cancelPreview();
     searching = null;
+    if (aliasAttempt) for (const row of rows) row.remember = false;
+    aliasAttempt = null;
+    issues.inert = mode.inert = false;
+    applyButton.textContent = t.apply;
     if (applied) {
       rows = [];
       text.value = "";
@@ -146,7 +161,9 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
       }
       rows = matched.map(row => {
         const prior = previous.get(row.key)?.shift();
-        return prior?.choice !== undefined ? { ...row, choice: prior.choice } : row;
+        if (!prior) return row;
+        return { ...row, choice: prior.choice, remember: prior.remember,
+          canRemember: prior.canRemember, proposed: prior.proposed };
       });
       preview.open = false;
       searching = null;
@@ -174,13 +191,15 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
     button.addEventListener("click", handler);
     return button;
   };
-  const choose = (row, value) => {
+  const choose = (row, value, existing = false) => {
     row.choice = value;
+    row.remember = false;
+    row.canRemember = existing && value?.id !== row.song?.id;
     searching = null;
     drawReview();
   };
   const chooseButtons = (row, songs) => songs.map(song =>
-    action(`${song.title} · ${clock(song.duration_seconds)}`, () => choose(row, song)));
+    action(`${song.title} · ${clock(song.duration_seconds)}`, () => choose(row, song, true)));
 
   function drawSearch(card, row, index) {
     const field = el("input", undefined, {
@@ -219,6 +238,23 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
         action(t.restore, () => choose(row, undefined), "draft-paste-link"));
       return card;
     }
+    if (row.choice) {
+      card.append(el("p", row.choice.title));
+      if (row.canRemember && row.choice.id !== row.song?.id) {
+        const checkbox = el("input", undefined, { type: "checkbox" });
+        checkbox.checked = Boolean(row.remember);
+        checkbox.addEventListener("change", () => { row.remember = checkbox.checked; });
+        const label = el("label");
+        label.append(checkbox, t.remember);
+        card.append(label);
+        if (!canEditCatalog()) card.append(el("small", t.aliasApproval, { class: "draft-paste-muted" }));
+      }
+      card.append(action(t.change, () => {
+        choose(row, undefined);
+        root.querySelector(`#draft-paste-issue-${index}`)?.scrollIntoView({ block: "nearest" });
+      }, "draft-paste-link"));
+      return card;
+    }
     card.append(el("p", row.candidates.length ? t.similar : t.missing, { class: "draft-paste-warning" }));
     if (searching === index) drawSearch(card, row, index);
     else card.append(...chooseButtons(row, row.candidates));
@@ -228,6 +264,12 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
       drawReview();
       root.querySelector(`#draft-paste-search-${index}`).focus();
     }, "draft-paste-link"));
+    if (row.proposed) card.append(el("p", t.songProposed, { class: "draft-paste-muted" }));
+    else actions.append(action(t.create, () => createSong(row.title, result => {
+      if (page !== "review" || !rows.includes(row)) return;
+      if (result.song) choose(row, result.song);
+      else if (result.proposed) { row.proposed = true; drawReview(); }
+    }), "draft-paste-link"));
     actions.append(action(t.skip, () => choose(row, null), "draft-paste-link"));
     card.append(actions);
     return card;
@@ -241,17 +283,14 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
       ...(unresolved ? [`${t.clarify}: ${unresolved}`] : []),
       ...(skippedCount ? [`${t.skipped}: ${skippedCount}`] : []),
     ].join(" · ");
-    issues.replaceChildren(...rows.flatMap((row, index) => selected(row) ? [] : [issueCard(row, index)]));
+    issues.replaceChildren(...rows.flatMap((row, index) =>
+      selected(row) && !row.choice ? [] : [issueCard(row, index)]));
     list.replaceChildren(...rows.map((row, index) => {
       const song = selected(row);
       const item = el("li");
       item.append(el("span", `${index + 1}. ${song?.title ?? row.title}`),
         el("span", song ? clock(song.duration_seconds) : skipped(row) ? t.skipped : t.clarify,
           { class: "draft-paste-muted" }));
-      if (row.choice) item.append(action(t.change, () => {
-        choose(row, undefined);
-        root.querySelector(`#draft-paste-issue-${index}`)?.scrollIntoView({ block: "nearest" });
-      }, "draft-paste-link"));
       return item;
     }));
     mode.hidden = !!unresolved || !count || !draftSize();
@@ -261,13 +300,49 @@ export function draftPaste({ root, language, request, draftSize, apply, close })
     const count = getSongs().length;
     const issue = rows.some(missing) ? t.unresolved : !count ? t.empty
       : count + (append.checked ? draftSize() : 0) > 200 ? t.limit : "";
-    applyButton.disabled = !!issue;
+    applyButton.disabled = !!issue || applying;
     help.textContent = issue || t.applied;
   }
   mode.addEventListener("change", updateApply);
-  applyButton.addEventListener("click", () => {
+  applyButton.addEventListener("click", async () => {
+    if (applying) return;
     updateApply();
     if (applyButton.disabled) return;
+    const aliases = rows.filter(row => row.remember && row.choice?.id !== row.song?.id)
+      .map(row => ({ title: row.title, song_id: row.choice.id }));
+    if (aliasAttempt || aliases.length) {
+      applying = applyButton.disabled = backButton.disabled = true;
+      issues.inert = mode.inert = true;
+      help.textContent = t.savingAliases;
+      try {
+        aliasAttempt ??= { api: request, payload: { aliases, request_id: crypto.randomUUID() } };
+        const result = await pollRequest(aliasAttempt, "draft_paste_aliases", () => page === "review");
+        if (!result || result.status === "pending") {
+          help.textContent = t.checkAliases;
+          return;
+        }
+        aliasAttempt = null;
+        if (result.status === "failed") {
+          help.textContent = result.message;
+          return;
+        }
+        const revisions = new Map(result.songs.map(song => [song.id, song]));
+        for (const row of rows) {
+          if (revisions.has(row.song?.id)) row.song = revisions.get(row.song.id);
+          if (revisions.has(row.choice?.id)) row.choice = revisions.get(row.choice.id);
+          row.remember = false;
+        }
+        drawReview();
+      } catch (failure) {
+        if (failure.data && !["busy", "unavailable"].includes(failure.data.error)) aliasAttempt = null;
+        help.textContent = failure.message;
+        return;
+      } finally {
+        applying = backButton.disabled = applyButton.disabled = false;
+        issues.inert = mode.inert = Boolean(aliasAttempt);
+        applyButton.textContent = aliasAttempt ? t.checkAliases : t.apply;
+      }
+    }
     if (apply(getSongs(), append.checked)) leave(true);
     else help.textContent = t.unavailable;
   });

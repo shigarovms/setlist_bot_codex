@@ -1772,7 +1772,7 @@ async def browser_manage_performance(browser, engine, group_id, origin):
     await browser.wait("!!document.getElementById('workspace-quick-performance')")
     await browser.call(
         "Emulation.setDeviceMetricsOverride",
-        {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": True},
+        {"width": 320, "height": 568, "deviceScaleFactor": 1, "mobile": True},
     )
     for theme in ("light", "dark"):
         await browser.js(f"document.documentElement.dataset.theme = '{theme}'")
@@ -1784,30 +1784,70 @@ async def browser_manage_performance(browser, engine, group_id, origin):
         assert await browser.js("document.documentElement.scrollWidth <= innerWidth")
         assert await browser.js("""
             (() => {
-                const [date, title, city] = ['date','title','city'].map(id =>
-                    document.getElementById('workspace-performance-' + id).getBoundingClientRect()
-                );
-                const dialog = document.querySelector('dialog[open]');
-                return date.width === title.width && date.width === city.width
-                    && date.left === title.left && date.left === city.left
-                    && dialog.scrollWidth <= dialog.clientWidth;
+                const dialog = document.querySelector('.performance-create-dialog[open]');
+                const controls = [...dialog.querySelectorAll(
+                    '.performance-create-field:not([hidden]) > :is(input, select, textarea)'
+                )].filter(control => control.getClientRects().length);
+                const first = controls[0].getBoundingClientRect();
+                const aligned = controls.every(control => {
+                    const box = control.getBoundingClientRect();
+                    const label = control.previousElementSibling.getBoundingClientRect();
+                    return box.width === first.width && box.left === first.left
+                        && box.height === 44 && label.right < box.left;
+                });
+                const [review, back] = dialog.querySelectorAll('.performance-actions button');
+                return controls.length >= 6 && aligned && dialog.scrollWidth <= dialog.clientWidth
+                    && review.getBoundingClientRect().top >= dialog.getBoundingClientRect().top
+                    && back.getBoundingClientRect().bottom <= innerHeight;
             })()
         """)
     assert await browser.js("""(() => {
         const dialog = document.querySelector('dialog[open]');
+        const scroller = dialog.querySelector('.performance-create-scroll');
+        const actions = dialog.querySelector('.performance-actions');
         const style = document.documentElement.style;
         style.setProperty('--tg-safe-area-inset-top', '24px');
         style.setProperty('--tg-content-safe-area-inset-top', '12px');
         const respectsInset = dialog.getBoundingClientRect().top >= 36;
-        dialog.scrollTop = dialog.scrollHeight;
+        const footer = actions.getBoundingClientRect();
+        scroller.scrollTop = scroller.scrollHeight;
+        const footerStaysPut = scroller.scrollTop > 0
+            && actions.getBoundingClientRect().top === footer.top
+            && actions.getBoundingClientRect().bottom <= innerHeight;
         const close = dialog.querySelector('.sheet-heading button').getBoundingClientRect();
         const visible = close.top >= dialog.getBoundingClientRect().top
             && close.bottom <= innerHeight;
-        dialog.scrollTop = 0;
+        scroller.scrollTop = 0;
         style.removeProperty('--tg-safe-area-inset-top');
         style.removeProperty('--tg-content-safe-area-inset-top');
-        return respectsInset && visible;
+        return respectsInset && visible && footerStaysPut;
     })()""")
+    assert await browser.js("""(() => {
+        const toggle = document.getElementById('workspace-quick-performance');
+        const info = document.getElementById('workspace-performance-info');
+        const infoHeight = info.offsetHeight;
+        const width = info.offsetWidth;
+        toggle.click();
+        const quick = document.getElementById('workspace-quick-input');
+        const compact = infoHeight === quick.offsetHeight && quick.offsetWidth === width;
+        toggle.click();
+        return compact && info.rows === 1 && info.offsetHeight === 44;
+    })()""")
+    await browser.js("document.getElementById('workspace-performance-info').focus()")
+    await emulate_keyboard(browser, height=290, offset=24)
+    await browser.wait("""
+        (() => {
+            const dialog = document.querySelector('.performance-create-dialog.keyboard-focus');
+            if (!dialog) return false;
+            const info = document.getElementById('workspace-performance-info');
+            const field = info.getBoundingClientRect();
+            const scroller = info.closest('.performance-create-scroll').getBoundingClientRect();
+            const actions = dialog.querySelector('.performance-actions').getBoundingClientRect();
+            return field.top >= scroller.top && field.bottom <= actions.top
+                && actions.bottom <= visualViewport.offsetTop + visualViewport.height;
+        })()
+    """)
+    await dismiss_emulated_keyboard(browser)
     await browser.js("document.documentElement.dataset.theme = 'light'")
     await browser.call(
         "Emulation.setDeviceMetricsOverride",
@@ -1838,7 +1878,9 @@ async def browser_manage_performance(browser, engine, group_id, origin):
         (() => {
           const [review, back] = document.querySelectorAll('form .performance-actions button');
           const select = document.getElementById('workspace-performance-city');
-          return review.offsetWidth === back.offsetWidth && back.offsetWidth === select.offsetWidth
+          const custom = document.getElementById(select.id + '-custom');
+          return review.offsetWidth === back.offsetWidth
+            && select.offsetWidth === custom.offsetWidth
             && Math.abs(review.offsetHeight - select.offsetHeight) <= 1;
         })()
     """)
@@ -2467,38 +2509,51 @@ async def browser_draft_paste(browser, engine, world, origin):
     await browser.js(r"""
         {
             const text = document.getElementById('draft-paste-text');
-            text.value = '1. Комета\n2. Меланхолии\n3. Полночь\n4. Ненайденная запись';
+            text.value = 'Комета\nМеланхолии\nПолночь\nНенайденная запись\nСвежая композиция';
             text.form.requestSubmit();
         }
     """)
-    await browser.wait("document.querySelectorAll('#draft-paste-issues section').length === 3")
+    await browser.wait("document.querySelectorAll('#draft-paste-issues section').length === 4")
     assert await browser.js("document.getElementById('draft-paste-apply').disabled")
     await browser.click_named("#draft-paste-issues button", "Меланхолия · 04:06")
-    await browser.js(
-        "document.querySelector('#draft-paste-issues section button.draft-paste-link').click()"
-    )
+    await browser.click_named("#draft-paste-issue-2 button", "Найти в репертуаре")
     await browser.js("""
         const search = document.querySelector('#draft-paste-issues input[type=search]');
         search.value = 'Комета';
         search.dispatchEvent(new Event('input'));
     """)
     await browser.click_named("#draft-paste-issues button", "Комета · 03:38")
-    await browser.click_named("#draft-paste-issues button", "Пропустить")
+    assert not await browser.js("document.querySelector('#draft-paste-issue-2 input').checked")
+    await browser.js("document.querySelector('#draft-paste-issue-2 input').click()")
+    await browser.click_named("#draft-paste-issue-3 button", "Пропустить")
+    await browser.click_named("#draft-paste-issue-4 button", "Создать новую песню")
+    await browser.wait(
+        "document.getElementById('song-dialog').open && "
+        "document.getElementById('song-title').value === 'Свежая композиция'"
+    )
+    await browser.js("document.getElementById('song-duration').value = '03:20'")
+    await browser.click_named("#song-dialog button", "Сохранить")
+    await process_catalog_request(engine)
+    await browser.wait("!document.getElementById('song-dialog').open")
     await browser.wait("!document.getElementById('draft-paste-apply').disabled")
     await browser.assert_button_text_fits()
     assert await browser.js("document.documentElement.scrollWidth <= innerWidth")
     assert await browser.js("document.querySelector('input[name=draft-paste-mode]').checked")
     await browser.click_named("#draft-paste button", "Перенести в черновик")
-    await browser.wait("document.getElementById('save-status').textContent === 'Сохранено'")
+    await process_catalog_request(engine)
+    await browser.wait(
+        "document.getElementById('draft-paste').hidden && "
+        "document.getElementById('save-status').textContent === 'Сохранено'"
+    )
     draft = await browser.js(
         "[...document.querySelectorAll('#setlist .song-name')].map(e => e.textContent)"
     )
-    assert draft == ["Меланхолия", "Комета", "Меланхолия", "Комета"]
+    assert draft == ["Меланхолия", "Комета", "Меланхолия", "Комета", "Свежая композиция"]
     await browser.click_menu("Вставить текстом")
     await browser.js("""
         {
             const text = document.getElementById('draft-paste-text');
-            text.value = 'Комета, Комета';
+            text.value = 'Полночь, Комета';
             text.form.requestSubmit();
         }
     """)
@@ -2508,6 +2563,7 @@ async def browser_draft_paste(browser, engine, world, origin):
             return apply.getClientRects().length > 0 && !apply.disabled;
         })()
     """)
+    assert await browser.js("!document.querySelector('#draft-paste-issues section')")
     await browser.js("document.querySelectorAll('input[name=draft-paste-mode]')[1].click()")
     await browser.click_named("#draft-paste button", "Перенести в черновик")
     await browser.wait("document.getElementById('save-status').textContent === 'Сохранено'")
@@ -2521,7 +2577,18 @@ async def browser_draft_paste(browser, engine, world, origin):
 
 
 async def browser_onboarding(browser, engine, actor, origin):
+    from aiogram import Bot
+    from test_workspace_onboarding import OnboardingTelegram
+
     from setlist_bot.application.onboarding import entry
+    from setlist_bot.domain.entities import User
+    from setlist_bot.infrastructure.onboarding_delivery import deliver_onboarding
+
+    async def deliver_application(expected):
+        async with Bot("123456:TEST", session=OnboardingTelegram()) as bot:
+            async with PostgresUnitOfWork(engine) as uow:
+                (event,) = await uow.store.find(Outbox, support_kind="onboarding", sent=False)
+                assert await deliver_onboarding(bot, uow, event) is expected
 
     async with PostgresUnitOfWork(engine) as uow:
         ticket = await entry(uow.store, actor, -333, "Репетиции")
@@ -2539,6 +2606,64 @@ async def browser_onboarding(browser, engine, actor, origin):
             .some(item => item.textContent === 'Тур-менеджер')"""
     )
     await browser.assert_button_text_fits()
+    first_visit = signed(
+        start_param="ws_join_" + band.id.hex,
+        chat_type="supergroup",
+        user=json.dumps({"id": 101, "first_name": "Алекс"}),
+    )
+    script = await browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+            "source": f"window.Telegram.WebApp.initData = {json.dumps(first_visit)};"
+            + """
+                const fetchOnboarding = window.fetch.bind(window);
+                window.onboardingPollAttempts = 0;
+                window.fetch = (url, options) => {
+                  if (String(url).includes('/api/onboarding_status')
+                      && ++window.onboardingPollAttempts === 1) {
+                    return Promise.resolve(new Response('{"error":"busy"}', { status: 503 }));
+                  }
+                  return fetchOnboarding(url, options);
+                };
+            """,
+        },
+    )
+    try:
+        async with PostgresUnitOfWork(engine) as uow:
+            assert not await uow.store.exists(User, telegram_id=101)
+        await browser.call("Page.navigate", {"url": f"{origin}/miniapp/"})
+        await browser.wait("document.getElementById('onboard-name')?.value === 'Алекс'")
+        await browser.click_named(".role-chips button", "Гитара")
+        await browser.click_named("#workspace-content button", "Отправить заявку")
+        await browser.wait("window.onboardingPollAttempts >= 1")
+        await deliver_application(True)
+        await browser.wait(
+            "window.onboardingPollAttempts >= 2 && "
+            "document.querySelector('.application-status h2')?.textContent"
+            ".includes('Заявка отправлена')"
+        )
+    finally:
+        await browser.call("Page.removeScriptToEvaluateOnNewDocument", script)
+    unverified = signed(actor=99, start_param="ws_join_" + band.id.hex, chat_type="supergroup")
+    script = await browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": f"window.Telegram.WebApp.initData = {json.dumps(unverified)};"},
+    )
+    try:
+        await browser.call("Page.navigate", {"url": f"{origin}/miniapp/"})
+        await browser.wait("!!document.getElementById('onboard-name')")
+        await browser.js("document.getElementById('onboard-name').value = 'Мария'")
+        await browser.click_named(".role-chips button", "Гитара")
+        await browser.click_named("#workspace-content button", "Отправить заявку")
+        await browser.wait("location.search.includes('request=')")
+        await deliver_application(False)
+        await browser.wait(
+            "document.getElementById('onboarding-status')?.textContent.includes('/register')"
+        )
+        await browser.click_named("#workspace-content button:not([hidden])", "Вернуться в Telegram")
+        assert await browser.js("window.testClosed === true")
+    finally:
+        await browser.call("Page.removeScriptToEvaluateOnNewDocument", script)
     await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={band.id}"})
     await browser.wait(
         "document.querySelector('#workspace-content')?.innerText.includes('Пригласить участников')"

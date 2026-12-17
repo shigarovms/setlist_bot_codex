@@ -832,6 +832,7 @@ function alignFocusedField() {
   const mobile = mobileInput.matches || covered > 48;
   document.body.classList.toggle("search-keyboard", field === $("search") && !zoomed && covered > 48);
   const dialog = editable ? field.closest("dialog[open]") : null;
+  const formScroll = dialog ? field.closest(".performance-create-scroll") : null;
   const container = editable && !zoomed && mobile ? dialog ?? document.body : null;
   if (fieldContainer !== container) {
     fieldContainer?.classList.remove("keyboard-focus");
@@ -856,9 +857,10 @@ function alignFocusedField() {
       ? heading.getBoundingClientRect().height : 0;
     target = Math.max(target, dialog.getBoundingClientRect().top + stickyHeight + 10);
   }
+  if (formScroll) target = Math.max(target, formScroll.getBoundingClientRect().top + 8);
   const offset = fieldBounds.top - target;
   if (Math.abs(offset) <= 1) return;
-  const scroller = dialog ?? document.scrollingElement;
+  const scroller = formScroll ?? dialog ?? document.scrollingElement;
   scroller?.scrollTo({ top: scroller.scrollTop + offset, behavior: "instant" });
 }
 
@@ -892,7 +894,7 @@ $("page-next").addEventListener("click", () => {
   renderCatalog();
 });
 let editingSong = null, catalogAttempt = null, catalogRequest = null, songSubmitting = false;
-let songWorkspace = null, catalogOperation = null, songMode = "edit";
+let songWorkspace = null, catalogOperation = null, songMode = "edit", songCreation = null;
 const songApi = (...args) => (songWorkspace?.api ?? api)(...args);
 const songActionLabel = () => t(songMode === "restore" ? "restoreSong" : "songSave");
 function fillSong(song) {
@@ -906,7 +908,7 @@ function fillSong(song) {
 function lockSongFields(locked) {
   for (const element of $("song-form").querySelectorAll("input, textarea")) element.disabled = locked;
 }
-async function openSong(id = null, workspace = null, mode = "edit") {
+async function openSong(id = null, workspace = null, mode = "edit", creation = null) {
   if ((!state && !workspace) || busy || preview) return;
   if (catalogAttempt) {
     // RU: Потерянный ответ повторяется с прежним ID, а не создаёт новую песню.
@@ -920,10 +922,11 @@ async function openSong(id = null, workspace = null, mode = "edit") {
   try {
     songWorkspace = workspace;
     songMode = mode;
+    songCreation = creation;
     if (workspace) lang = workspace.language;
     const source = id ? await songApi("song", { song_id: id }) : null;
     editingSong = mode === "copy" ? null : source;
-    fillSong(mode === "copy" ? { ...source, title: "", aliases: [] } : source);
+    fillSong(mode === "copy" ? { ...source, title: "", aliases: [] } : source ?? creation);
     $("song-extra").open = Boolean(source);
     lockSongFields(mode === "restore");
     songLabels();
@@ -1036,6 +1039,11 @@ async function submitSong(operation) {
     else await refreshRepertoire();
     catalogAttempt = catalogRequest = null;
     $("song-dialog").close();
+    if (songCreation) {
+      const { onSaved } = songCreation;
+      songCreation = null;
+      onSaved(result);
+    }
     (songWorkspace?.status ?? status)(t(
       result.archived ? "songArchived" : catalogOperation === "catalog_restore" ? "songRestored"
         : result.proposed ? "songProposed" : "songSaved",
@@ -1344,6 +1352,8 @@ $("paste-setlist").addEventListener("click", () => {
     pasteView = draftPaste({
       root: $("draft-paste"), language: lang, request: api,
       draftSize: () => (showingShared ? state.entries : current).length,
+      createSong: (title, onSaved) => openSong(null, null, "edit", { title, onSaved }),
+      canEditCatalog: () => state.can_set_group_default,
       apply: pasteIntoDraft,
       close: applied => {
         $("editor").hidden = false;

@@ -59,8 +59,12 @@ export function performanceAction({ language, action, request, readOptions, read
   return button;
 
   function open() {
-    const dialog = el("dialog", "", { class: "shared-tools", "aria-label": label });
-    const body = el("div");
+    const creating = action === "create";
+    const dialog = el("dialog", "", {
+      class: creating ? "shared-tools performance-create-dialog" : "shared-tools",
+      "aria-label": label,
+    });
+    const body = el("div", "", { class: "performance-dialog-body" });
     const message = el("p", "", { role: "status" });
     const controls = el("div", "", { class: "toolbar" });
     const check = el("button", t.check, { type: "button", hidden: "" });
@@ -79,7 +83,9 @@ export function performanceAction({ language, action, request, readOptions, read
     const target = performance ? { performance: performance.id, epoch: performance.epoch, version: performance.version } : {};
     const form = el("form", "", { class: "performance-form" });
     const fields = el("fieldset", "", { class: "import-fields" });
-    form.append(fields);
+    const createFields = creating ? el("div", "", { class: "performance-create-scroll" }) : null;
+    createFields?.append(fields);
+    form.append(createFields ?? fields);
     check.addEventListener("click", process);
     dialog.showModal();
 
@@ -115,6 +121,13 @@ export function performanceAction({ language, action, request, readOptions, read
       confirm.focus();
     }
 
+    function appendField(parent, caption, control, hint) {
+      const row = creating ? el("div", "", { class: "performance-create-field" }) : parent;
+      row.append(el("label", caption, { for: control.id }), control);
+      if (hint) row.append(hint);
+      if (creating) parent.append(row);
+    }
+
     function withCustom(parent, name, options, ownLabel, otherLabel, initial) {
       const id = `workspace-performance-${name}`;
       const select = el("select", "", { id });
@@ -124,7 +137,7 @@ export function performanceAction({ language, action, request, readOptions, read
       select.append(el("option", otherLabel, { value: "other" }));
       const custom = el("input", "", { name, id: `${id}-custom`, maxlength: 200 });
       const extra = el("div", "", { class: "import-fields", hidden: "" });
-      extra.append(el("label", ownLabel, { for: custom.id }), custom);
+      appendField(extra, ownLabel, custom);
       function sync() {
         extra.hidden = select.value !== "other";
         custom.required = !extra.hidden;
@@ -137,12 +150,15 @@ export function performanceAction({ language, action, request, readOptions, read
         sync();
         if (custom.required) custom.focus();
       });
-      parent.append(el("label", t[name], { for: id }), select, extra);
+      appendField(parent, t[name], select);
+      parent.append(extra);
       return () => select.value === "other" ? custom.value : options[select.value]?.value ?? "";
     }
 
     function showForm(options, source = null) {
       fields.replaceChildren();
+      form.querySelector(".performance-actions")?.remove();
+      if (createFields) createFields.scrollTop = 0;
       const inputFields = el("div", "", { class: "import-fields" });
       const initial = source
         ? { ...source.fields, date: "", duration: duration(source.fields.duration) }
@@ -163,16 +179,17 @@ export function performanceAction({ language, action, request, readOptions, read
         }
         const id = `workspace-performance-${name}`;
         const attributes = { id, name, maxlength: max };
-        const control = name === "info" ? el("textarea", "", { ...attributes, rows: 4 })
+        const control = name === "info" ? el("textarea", "", { ...attributes, rows: creating ? 1 : 4 })
           : el("input", "", { ...attributes, type: name === "date" ? "date" : "text" });
         control.value = initial[name] || "";
         if (name === "date") control.required = true;
+        let hint;
         if (name === "duration") {
           control.placeholder = "45";
           control.setAttribute("aria-describedby", "workspace-duration-hint");
+          hint = el("small", t.durationHint, { id: "workspace-duration-hint" });
         }
-        inputFields.append(el("label", t[name], { for: id }), control);
-        if (name === "duration") inputFields.append(el("small", t.durationHint, { id: "workspace-duration-hint" }));
+        appendField(inputFields, t[name], control, hint);
       }
       fields.append(inputFields);
       let quick;
@@ -180,7 +197,7 @@ export function performanceAction({ language, action, request, readOptions, read
         const toggle = el("input", "", { type: "checkbox", id: "workspace-quick-performance" });
         const quickFields = el("div", "", { hidden: "" });
         quick = el("input", "", { id: "workspace-quick-input", maxlength: "4000", "aria-describedby": "workspace-quick-hint" });
-        quickFields.append(el("label", t.quickLabel, { for: quick.id }), quick,
+        appendField(quickFields, t.quickLabel, quick,
           el("small", t.quickHint, { id: "workspace-quick-hint" }));
         toggle.addEventListener("change", () => {
           inputFields.hidden = toggle.checked;
@@ -200,7 +217,7 @@ export function performanceAction({ language, action, request, readOptions, read
         lineup = el("select", "", { id: "workspace-performance-lineup" });
         lineup.append(el("option", t.noLineup, { value: "" }));
         for (const row of options.lineups) lineup.append(el("option", row.name, { value: row.id }));
-        fields.append(el("label", t.lineup, { for: lineup.id }), lineup);
+        appendField(fields, t.lineup, lineup);
       }
       const copyOptions = {};
       if (source) {
@@ -229,11 +246,12 @@ export function performanceAction({ language, action, request, readOptions, read
       actions.append(el("button", action === "create" ? t.reviewCreate : t.preview, { type: "submit", class: "primary" }));
       if (action === "create") {
         const back = el("button", t.backButton, { type: "button" });
+        back.prepend(el("span", "←", { class: "page-back-arrow", "aria-hidden": "true" }));
         back.addEventListener("click", () => dialog.close());
         actions.append(back);
         close.hidden = true;
       }
-      fields.append(actions);
+      (creating ? form : fields).append(actions);
       form.onsubmit = event => {
         event.preventDefault();
         const values = quick?.required ? { quick: quick.value } : Object.fromEntries(new FormData(form));

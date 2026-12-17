@@ -15,7 +15,7 @@ from setlist_bot.application.catalog import SONG_FIELDS, Catalog, song_data
 from setlist_bot.application.concert_details import ConcertDetails
 from setlist_bot.application.exports import PdfRenderer
 from setlist_bot.application.importing import Importer
-from setlist_bot.application.miniapp import MiniDrafts
+from setlist_bot.application.miniapp import MiniDrafts, editor_song
 from setlist_bot.application.repertoire_import import RepertoireImport
 from setlist_bot.application.support import WORKSPACE_SUPPORT_KIND, Support, workspace_support_text
 from setlist_bot.application.workspace_band_settings import (
@@ -56,10 +56,11 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.performance_input import performance_seconds
-from setlist_bot.domain.rules import duration, require, validate_song
+from setlist_bot.domain.rules import duration, normalize, require, validate_song
 
 CATALOG_OPERATIONS = {
     "catalog_save": "miniapp_catalog",
+    "draft_paste_aliases": "miniapp_draft_paste_aliases",
     "catalog_archive": "miniapp_catalog_archive",
     "catalog_restore": "miniapp_catalog_restore",
     "catalog_decide": "miniapp_catalog_decide",
@@ -283,6 +284,7 @@ class MiniCatalog:
                 await self.drafts.groups.access(group_id, admin=True)
         elif operation not in (
             "catalog_save",
+            "draft_paste_aliases",
             "shared_action",
             "export_action",
             "timing_action",
@@ -294,7 +296,11 @@ class MiniCatalog:
         if previous is not None:
             return previous
         expires = target.parent.expires_at
-        if operation == "duration_save":
+        details: dict[str, Any]
+        if operation == "draft_paste_aliases":
+            require(concert is not None and not target.shared, "forbidden")
+            details = {"additions": self.paste_aliases_command(payload.get("aliases"))}
+        elif operation == "duration_save":
             require(concert is not None, "not_found")
             assert concert is not None
             expected = payload.get("expected")
@@ -503,6 +509,67 @@ class MiniCatalog:
             "song_id": str(song_id) if song_id else None,
             "expected": expected,
         }
+
+    @staticmethod
+    def paste_aliases_command(value: object) -> dict[str, list[str]]:
+        require(isinstance(value, list) and 1 <= len(value) <= 200, "input")
+        assert isinstance(value, list)
+        additions: dict[str, list[str]] = {}
+        owners: dict[str, str] = {}
+        for mapping in value:
+            require(isinstance(mapping, dict), "input")
+            title, song_id = mapping.get("title"), mapping.get("song_id")
+            require(
+                isinstance(song_id, str)
+                and isinstance(title, str)
+                and 0 < len(title.strip()) <= 200
+                and not any(char in title for char in "\x00\r\n"),
+                "song_input",
+            )
+            assert isinstance(title, str) and isinstance(song_id, str)
+            song_id = str(UUID(song_id))
+            key = normalize(title)
+            if key in owners:
+                require(owners[key] == song_id, "alias_collision")
+                continue
+            owners[key] = song_id
+            additions.setdefault(song_id, []).append(title.strip())
+        return additions
+
+    async def _save_paste_aliases(
+        self, group_id: UUID, additions: dict[str, list[str]]
+    ) -> dict[str, Any]:
+        songs = {str(song.id): song for song in await self.store.find(Song, group_id=group_id)}
+        aliases = await self.store.find(SongAlias, group_id=group_id)
+        names: dict[str, set[UUID]] = {}
+        for known_song in songs.values():
+            names.setdefault(normalize(known_song.title), set()).add(known_song.id)
+        by_song: dict[UUID, list[str]] = {}
+        for alias in aliases:
+            names.setdefault(normalize(alias.title), set()).add(alias.song_id)
+            by_song.setdefault(alias.song_id, []).append(alias.title)
+        updated, proposed = [], False
+        for identifier, titles in additions.items():
+            song = songs.get(identifier)
+            require(song is not None and not song.archived, "not_found")
+            assert song is not None
+            pending = []
+            for title in titles:
+                owners = names.get(normalize(title))
+                require(not owners or owners == {song.id}, "alias_collision")
+                if not owners:
+                    pending.append(title)
+            if pending:
+                saved = await self.catalog.save(
+                    group_id,
+                    {field: getattr(song, field) for field in SONG_FIELDS},
+                    song.id,
+                    song.version,
+                    aliases=[*by_song.get(song.id, []), *pending],
+                )
+                proposed = proposed or isinstance(saved, CatalogProposal)
+            updated.append(editor_song(song))
+        return {"songs": updated, "proposed": proposed}
 
     async def status(
         self, session: UUID, identifier: UUID, *, miniapp_key: bytes = b""
@@ -723,6 +790,11 @@ class MiniCatalog:
             )
             row.command = json.dumps({**data, "status": "saved", "result": result_reply})
             return result_reply
+        if data["kind"] == "miniapp_draft_paste_aliases":
+            require(concert is not None and not target.shared, "forbidden")
+            result_aliases = await self._save_paste_aliases(group_id, data["additions"])
+            row.command = json.dumps({**data, "status": "saved", "result": result_aliases})
+            return result_aliases
         song_id = UUID(data["song_id"]) if data["song_id"] else None
         if song_id:
             require(not (await self.catalog.song(group_id, song_id)).archived, "not_found")
