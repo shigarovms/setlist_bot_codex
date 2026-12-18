@@ -2,6 +2,7 @@ import { withBotLabels } from "./bot-labels.js";
 import { rolePicker } from "./workspace-onboarding.js";
 import { requestDialog, pollRequest, confirmAction } from "./workspace-request-dialog.js";
 import { performerCaption } from "./workspace-staffing.js";
+import { personalLabel, personalLinkTools, personalUsername } from "./workspace-personal-link.js";
 
 const copy = withBotLabels("workspace-team", {
   ru: {
@@ -11,7 +12,7 @@ const copy = withBotLabels("workspace-team", {
     nameHelp: "Предложите конкретному человеку одну или несколько ролей.",
     sendInvite: "Отправить приглашение", sent: "Приглашение отправлено на доставку.",
     from: "Приглашает", choose: "Выберите или укажите хотя бы одну роль.", propose: "Предложите роли",
-    unknown: "Пока не удалось найти этот аккаунт. Проверьте написание или отправьте ссылку для вступления.",
+    unknown: "Бот пока не знает этот аккаунт. Проверьте @username или создайте персональную ссылку.",
     copy: "Скопировать ссылку", copied: "Ссылка скопирована.", share: "Поделиться ссылкой", renew: "Обновить ссылку",
     linkNote: "По ссылке можно подать заявку. Доступ появится только после одобрения администратором.",
     rotate: "Создать новую ссылку? Старая перестанет действовать для всех.",
@@ -41,7 +42,7 @@ const copy = withBotLabels("workspace-team", {
     chatHelp: "Members choose their roles. You review applications.",
     linkHelp: "Share a link in any messenger.", nameHelp: "Offer roles to a specific person.",
     sendInvite: "Send invitation", sent: "Invitation queued for delivery.", propose: "Offer roles",
-    from: "Invited by", choose: "Select or enter at least one role.", unknown: "Account not found. Check the username or share an application link.",
+    from: "Invited by", choose: "Select or enter at least one role.", unknown: "Account not found. Check the username or create a personal link.",
     copy: "Copy link", copied: "Link copied.", share: "Share link", renew: "Refresh link",
     linkNote: "Anyone with the link can apply. An administrator must approve each application.",
     rotate: "Generate a new link? The old one will stop working for everyone.",
@@ -227,11 +228,15 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     });
   }
 
-  function roleForm(inviting = false) {
+  function links() {
+    return personalLinkTools({ language, username: teamData.bot_username, request: requests.link, refresh, status });
+  }
+
+  function roleForm(inviting = false, previous = null) {
     const action = inviting ? "invite" : "request_roles";
     const panel = modal(inviting ? t.byName : t[action]);
     const form = el("form", "", { class: "import-fields" });
-    const picker = rolePicker(language, teamData.role_choices, [], "team-roles-input");
+    const picker = rolePicker(language, teamData.role_choices, previous?.roles || [], "team-roles-input");
     let reference, person, timer, lookup = 0;
     const submit = el("button", inviting ? t.sendInvite : t.confirm, { type: "submit", class: "primary" });
     if (inviting) {
@@ -239,6 +244,15 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
       reference = el("input", "", { id: "team-recipient", maxlength: "64", required: "", autocomplete: "off",
         autocapitalize: "none", spellcheck: "false", placeholder: "@username" });
       const preview = el("div", "", { role: "status", class: "recipient-preview" });
+      const create = button(personalLabel(language, "create"), () => {
+        const roles = picker.value();
+        if (!roles) { panel.message.textContent = t.choose; return; }
+        links().create(panel, create, {
+          band: requests.band, reference: reference.value, roles, ...(previous ? { replace: previous.link } : {}),
+        },
+          record => roleForm(true, record));
+      });
+      create.disabled = true;
       form.append(el("label", t.reference, { for: reference.id }), reference, preview);
       submit.disabled = true;
       reference.oninput = () => {
@@ -247,6 +261,7 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
         preview.replaceChildren();
         clearTimeout(timer);
         submit.disabled = true;
+        create.disabled = !personalUsername(value);
         if (!value || value === "@") return;
         timer = setTimeout(async () => {
           preview.textContent = t.busy;
@@ -256,15 +271,19 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
             person = match;
             preview.replaceChildren("✓ ", performerCaption(match));
             submit.disabled = false;
+            create.disabled = false;
           } catch (error) {
             if (lookup !== current || !panel.dialog.open) return;
             preview.textContent = error.data?.error === "admin_user_unknown" ? t.unknown : error.message;
-            preview.append(button(t.byLink, event => linkView(panel, event.currentTarget)));
+            if (error.data?.error !== "admin_user_unknown") create.disabled = true;
           }
         }, 350);
       };
+      form.append(picker.root, submit, create);
+      if (previous) { reference.value = previous.reference; reference.readOnly = true; reference.oninput(); }
+    } else {
+      form.append(picker.root, submit);
     }
-    form.append(picker.root, submit);
     panel.body.append(form);
     form.onsubmit = event => {
       event.preventDefault();
@@ -288,6 +307,10 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     if (data.admin) menu.append(button(t.invite, inviteMenu, true));
     menu.append(button(t.request_roles, () => roleForm()));
     root.append(menu);
+    if (data.admin) {
+      const personal = links().listing(data.personal_links, link => roleForm(true, link));
+      if (personal) root.append(personal);
+    }
     const list = el("ul", "", { class: "workspace-list" });
     for (const row of data.members) {
       const item = el("li", "", { id: `team-${row.id}` });

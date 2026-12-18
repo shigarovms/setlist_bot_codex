@@ -20,7 +20,7 @@ from urllib.request import urlopen
 
 ROOT = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_miniapp"
-SCHEMA = "91dc2b8a670f"
+SCHEMA = "6fb1d78ca29e"
 READ_TABLES = (
     "users",
     "professional_roles",
@@ -43,6 +43,7 @@ READ_TABLES = (
     "catalog_proposals",
     "music_searches",
     "personal_drafts",
+    "personal_invitations",
     "confirmations",
     "alembic_version",
     "deployment_identity",

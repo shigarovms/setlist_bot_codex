@@ -64,6 +64,26 @@ class ChatBinding(Entity):
 
 
 @dataclass(kw_only=True)
+class PersonalInvitation(Entity):
+    group_id: UUID
+    issuer_id: UUID
+    reference: str
+    expires_at: datetime
+    group_epoch: int
+    recipient_id: UUID | None = None
+    concert_id: UUID | None = None
+    slot_id: UUID | None = None
+    event_date: date | None = None
+    event_epoch: int | None = None
+    slot_version: int | None = None
+    roles: list[str] = field(default_factory=list)
+    membership_id: UUID | None = None
+    membership_version: int | None = None
+    booking_id: UUID | None = None
+    state: str = "open"
+
+
+@dataclass(kw_only=True)
 class CalendarSubscription(Entity):
     scope: str = "groups"
     token_ciphertext: str = ""

@@ -17,6 +17,8 @@ import { profileLabel, showProfile } from "./workspace-profile.js";
 import { helpTitle, showHelp } from "./workspace-help.js";
 import { workspaceLaunch } from "./workspace-launch.js";
 import { onboardingView } from "./workspace-onboarding.js";
+import { personalLabel } from "./workspace-personal-link.js";
+import { pollRequest } from "./workspace-request-dialog.js";
 
 const copy = withBotLabels("workspace", {
   ru: {
@@ -191,6 +193,8 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   const view = workspaceParams.get("view");
   const connecting = !band && view === "connect";
   const onboarding = !band && view === "onboarding";
+  const personalLink = !band && view === "personal-invitation" && workspaceParams.get("link");
+  let linkAttempt;
   const onboardingScope = workspaceParams.has("entry")
     ? { entry: workspaceParams.get("entry") } : { band: workspaceParams.get("join") };
   let onboardingRequest = workspaceParams.get("request");
@@ -287,7 +291,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (repertoire) return song || proposals || importing || music
       ? [t("toSongs"), repertoireList()] : [t("performances"), bandUrl(band)];
     if (band && past === "1") return [t("performances"), bandUrl(band)];
-    if (band || inbox || allInbox || help || bandTrash || onboarding || connecting) return [t("bands"), homeUrl()];
+    if (band || inbox || allInbox || help || bandTrash || onboarding || connecting || personalLink) return [t("bands"), homeUrl()];
     return profile ? [t("back"), homeUrl()] : null;
   }
   function showBack() {
@@ -343,6 +347,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (gigInvitation) destination.set("invitation", gigInvitation);
     if (onboardingScope.entry) destination.set("entry", onboardingScope.entry);
     if (onboardingScope.band) destination.set("join", onboardingScope.band);
+    if (personalLink) destination.set("link", personalLink);
     const href = destination.size ? `./auth/login?${destination}` : "./auth/login";
     content.replaceChildren(element("a", t("login"), { href }));
     if (result === "start_bot") content.append(element("a", t("openBot"), { href: login.bot_url }));
@@ -371,6 +376,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     try {
       let data;
       if (onboarding) data = await api("onboarding", onboardingScope);
+      else if (personalLink) data = await api("personal_invitation", { link: personalLink });
       else if (profile) data = await api("profile");
       else if (help) data = await api("help");
       else if (bandTrash) data = await api("band_trash", { page });
@@ -401,7 +407,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       }
       language = data.language === "en" ? "en" : "ru";
       document.documentElement.lang = language;
-      title.textContent = connecting ? t("setup") : onboarding ? data.band || t("setup")
+      title.textContent = personalLink ? data.band : connecting ? t("setup") : onboarding ? data.band || t("setup")
         : data.performance && view === "performance"
         ? data.performance.title || t("performance")
         : band || gigInvitation ? data.band : gigs ? gigLabel(language, "title")
@@ -413,6 +419,8 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         const choices = element("div", "", { class: "workspace-nav workspace-options" });
         choices.append(element("p", t("connectHelp")), telegramLink(t("chooseChat"), data.connect_url));
         content.append(choices);
+      } else if (personalLink) {
+        await showPersonalInvitation(data);
       } else if (onboarding) {
         onboardingView({
           root: content, data, api, scope: onboardingScope, requestId: onboardingRequest, refresh: load,
@@ -749,6 +757,40 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     });
     if (!gigInvitation) showPages(data.has_next, index => gigsUrl(gigSection, index));
   }
+  async function showPersonalInvitation(data) {
+    const label = key => personalLabel(language, key);
+    if (data.state === "claim") {
+      status.textContent = label("busy");
+      linkAttempt ??= { api: accountApi, payload: { action: "claim", link: personalLink, request_id: crypto.randomUUID() } };
+      const result = await pollRequest(linkAttempt, "personal_link_action", () => content.isConnected);
+      if (result?.status === "saved") { linkAttempt = null; await load(); return; }
+      if (result?.status === "failed") {
+        linkAttempt = null;
+        status.textContent = result.message;
+      } else {
+        const check = element("button", label("check"), { type: "button" });
+        check.addEventListener("click", load);
+        content.append(check);
+      }
+      return;
+    }
+    if (data.kind === "gig" && ["open", "conditional"].includes(data.state)) {
+      location.replace(gigsUrl("invitations", 0, data.invitation));
+      return;
+    }
+    if (data.kind === "team" && data.state === "open") {
+      const inboxData = await api("team_inbox");
+      showTeam({ invitations: inboxData.invitations.filter(row => row.id === data.membership) });
+      return;
+    }
+    content.append(element("p", label(data.state)));
+    if (data.state === "accepted") {
+      const team = data.kind === "team";
+      content.append(element("a", label(team ? "openBand" : "openSchedule"), {
+        href: team ? bandUrl(data.band_id) : gigsUrl(),
+      }));
+    }
+  }
   function songButton(label, admin, id = null, mode = "edit") {
     const button = element("button", t(label), { type: "button" });
     button.addEventListener("click", () => openSong(id, {
@@ -853,6 +895,8 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       contactUrl: id => `${teamUrl(page)}&contact=${encodeURIComponent(id)}`,
       exit: () => location.assign(teamContact ? teamUrl(page) : homeUrl()),
       requests: {
+        band,
+        link: accountApi,
         group: catalogApi,
         recipient: reference => api("team_recipient", { band, reference }, "POST"),
         personal: membership => {
@@ -873,7 +917,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         },
       },
     });
-    if (inbox) view.renderInbox(data.invitations);
+    if (inbox || personalLink) view.renderInbox(data.invitations);
     else if (teamContact) view.renderContact(data);
     else {
       view.renderTeam(data);
@@ -1001,7 +1045,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   }
   function showPerformanceRoster(data) {
     showRoster({
-      root: content, data, language, dateText, request: sharedApi,
+      root: content, data, band, language, dateText, request: sharedApi, personalRequest: accountApi,
       preview: body => api("staff_lineup_preview", { ...body, band }, "POST"),
       recipient: reference => api("team_recipient", { band, reference }, "POST"),
       refresh: load, status: message => { status.textContent = message; },

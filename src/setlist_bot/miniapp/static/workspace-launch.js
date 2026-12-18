@@ -23,6 +23,7 @@ export function workspaceLaunch(start = "") {
   if (!match) return {};
   const [, section, band, performance, target] = match;
   if (!performance) {
+    if (section === "invite") return { view: "personal-invitation", link: uuid(band) };
     if (section === "setup" || section === "joinchat") return { view: "onboarding", entry: uuid(band) };
     if (section === "join" || section === "band") return { view: "onboarding", join: uuid(band) };
     if (section === "team") return { band, view: "team" };

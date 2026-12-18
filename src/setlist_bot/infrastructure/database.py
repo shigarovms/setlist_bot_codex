@@ -763,6 +763,37 @@ table(
     ),
 )
 table(
+    e.PersonalInvitation,
+    "personal_invitations",
+    col("group_id", Uuid, ForeignKey("groups.id", ondelete="CASCADE"), index=True),
+    col("issuer_id", Uuid, ForeignKey("users.id", ondelete="CASCADE")),
+    col("recipient_id", Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=True),
+    col("reference", String(64)),
+    col("expires_at", DateTime(timezone=True)),
+    col("group_epoch", Integer),
+    col("concert_id", Uuid, nullable=True),
+    col("slot_id", Uuid, nullable=True),
+    col("event_date", Date, nullable=True),
+    col("event_epoch", Integer, nullable=True),
+    col("slot_version", Integer, nullable=True),
+    col("roles", JSONB),
+    col(
+        "membership_id",
+        Uuid,
+        ForeignKey("memberships.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    ),
+    col("membership_version", Integer, nullable=True),
+    col("booking_id", Uuid, ForeignKey("gig_invitations.id", ondelete="CASCADE"), nullable=True),
+    col("state", String(10)),
+    ForeignKeyConstraint(
+        ["group_id", "concert_id", "slot_id"],
+        ["gig_slots.group_id", "gig_slots.concert_id", "gig_slots.id"],
+        ondelete="CASCADE",
+    ),
+)
+table(
     e.BusyPeriod,
     "busy_periods",
     col("user_id", Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True),

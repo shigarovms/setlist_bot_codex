@@ -9,6 +9,7 @@ from aiogram.types import BufferedInputFile, InputMediaDocument
 
 from setlist_bot.application.miniapp import MiniDrafts
 from setlist_bot.application.miniapp_catalog import MiniCatalog
+from setlist_bot.application.personal_invitations import PERSONAL_LINK_KIND
 from setlist_bot.application.ports import Store
 from setlist_bot.application.support import WORKSPACE_SUPPORT_KIND
 from setlist_bot.application.workspace_exports import WorkspaceExports
@@ -32,6 +33,12 @@ async def lock_catalog_people(store: Store, event: Outbox) -> AppError | None:
         return None
     if data.get("kind") in (GIG_REPLY, GIG_REPLACEMENT):
         await store.lock_people({row.user_id})
+    if data.get("kind") == PERSONAL_LINK_KIND:
+        command = data["personal_link"]
+        if command["action"] == "claim":
+            await store.lock_people({row.user_id})
+        elif command.get("slot") and command.get("recipient"):
+            await store.lock_people({UUID(command["recipient"])})
     if data.get("kind") == SCHEDULE_KIND and data["schedule"]["action"] in (
         "busy_add",
         "busy_remove",

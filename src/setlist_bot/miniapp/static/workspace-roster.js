@@ -1,6 +1,7 @@
 import { fillButtonLabel, withBotLabels } from "./bot-labels.js";
 import { requestDialog } from "./workspace-request-dialog.js";
 import { mountLineupForm, performerCaption } from "./workspace-staffing.js";
+import { personalLabel, personalLinkTools, personalUsername } from "./workspace-personal-link.js";
 
 const words = withBotLabels("workspace-roster", {
   ru: {
@@ -16,6 +17,7 @@ const words = withBotLabels("workspace-roster", {
     force: "Подтверждаю действие при конфликте занятости",
     pick: "Проверить", myself: "Назначить себя",
     outside: "Найти по @username", none: "Подходящих знакомых исполнителей пока нет.",
+    unknownAccount: "Бот пока не знает этот аккаунт. Можно создать персональную ссылку.",
     optionalTeam: "Состав не требуется", requireTeam: "Состав требуется",
     nominated: "Предложенный кандидат", checkCandidate: "Проверить кандидата",
     link: "Создать ссылку-приглашение", copyLink: "Скопировать ссылку",
@@ -39,6 +41,7 @@ const words = withBotLabels("workspace-roster", {
     force: "Continue despite the availability conflict",
     pick: "Check", myself: "Assign myself",
     outside: "Find by @username", none: "No matching performers in your directory yet.",
+    unknownAccount: "Account not found. You can create a personal link.",
     optionalTeam: "Lineup not required", requireTeam: "Lineup required",
     nominated: "Suggested candidate", checkCandidate: "Check candidate",
     link: "Create invitation link", copyLink: "Copy link",
@@ -66,12 +69,16 @@ function button(label, handler, primary = false) {
   return node;
 }
 
-export function showRoster({ root, data, language, dateText, request, preview, recipient, refresh, status }) {
+export function showRoster({ root, data, band, language, dateText, request, personalRequest, preview, recipient, refresh, status }) {
   const t = words[language];
   const modal = title => requestDialog({ title, labels: t, operation: "roster_action", request, refresh, status });
   const target = row => ({ target: row.id, expected: row.version });
   const payload = (action, extra = {}) => ({ action, version: data.version, ...extra });
   const availability = value => t[value === "busy" ? "busyDay" : value];
+  const personal = personalLinkTools({ language, username: data.bot_username, request: personalRequest, refresh, status });
+  const issueLink = (panel, trigger, slot, reference) => personal.create(panel, trigger, {
+    band, slot: slot.id, version: slot.version, reference,
+  });
 
   function confirm(key, command, context, caution) {
     const panel = modal(t[key]);
@@ -111,7 +118,7 @@ export function showRoster({ root, data, language, dateText, request, preview, r
     panel.body.append(form);
   }
 
-  function showReview(panel, record) {
+  function showReview(panel, record, slot = null) {
     const list = el("ul", "", { class: "workspace-list" });
     for (const row of record.review) {
       const item = el("li", `${row.role} · `);
@@ -143,6 +150,11 @@ export function showRoster({ root, data, language, dateText, request, preview, r
       panel.body.append(label);
     }
     panel.body.append(send);
+    if (slot && !record.replacement && record.review.length === 1 && !record.review[0].self) {
+      const link = button(personalLabel(language, "create"),
+        event => issueLink(panel, event.currentTarget, slot, record.review[0].reference));
+      panel.body.append(link);
+    }
     send.focus();
   }
 
@@ -162,7 +174,7 @@ export function showRoster({ root, data, language, dateText, request, preview, r
     panel.body.append(heading, loading);
     function lookup(trigger, id, reference) {
       panel.send(trigger, payload("review", { ...scope, person: id, reference }), request,
-        result => showReview(panel, result));
+        result => showReview(panel, result, slot));
     }
     function candidates(trigger) {
       panel.send(trigger, payload("candidates", scope), request, result => {
@@ -182,6 +194,13 @@ export function showRoster({ root, data, language, dateText, request, preview, r
         const input = el("input", "", { id: "roster-lookup", required: "", maxlength: "64" });
         const submit = el("button", t.pick, { type: "submit" });
         form.append(el("label", t.outside, { for: input.id }), input, submit);
+        if (!replacement) {
+          const link = button(personalLabel(language, "create"),
+            event => issueLink(panel, event.currentTarget, slot, input.value.trim()));
+          link.disabled = true;
+          input.addEventListener("input", () => { link.disabled = !personalUsername(input.value.trim()); });
+          form.append(link);
+        }
         form.addEventListener("submit", async event => {
           event.preventDefault();
           if (submit.disabled) return;
@@ -192,7 +211,8 @@ export function showRoster({ root, data, language, dateText, request, preview, r
             const person = await recipient(reference);
             if (panel.dialog.open) lookup(submit, person.id, reference);
           } catch (error) {
-            panel.message.textContent = error.message;
+            panel.message.textContent = !replacement && error.data?.error === "admin_user_unknown"
+              ? t.unknownAccount : error.message;
             submit.disabled = false;
           }
         });
@@ -301,6 +321,8 @@ export function showRoster({ root, data, language, dateText, request, preview, r
       }
     }
     if (data.admin) {
+      const links = personal.listing(data.personal_links?.filter(link => link.slot === slot.id));
+      if (links) card.append(links);
       const controls = el("div", "", { class: "toolbar" });
       if (data.upcoming && slot.required && !slot.invitations.some(row => row.status === "confirmed"))
         controls.append(button(t.suggest, () => choose(slot)));

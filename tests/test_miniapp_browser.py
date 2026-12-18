@@ -1989,10 +1989,43 @@ async def browser_team(browser, engine, group_id, origin):
         field.value = '@unknown_account';
         field.dispatchEvent(new Event('input'));
     """)
-    await browser.wait("!!document.querySelector('.recipient-preview button')")
+    await browser.wait(
+        "document.querySelector('.recipient-preview')?.innerText.includes('Бот пока не знает')"
+    )
     assert await browser.js(
         "document.querySelector('#team-recipient').form.querySelector('button[type=submit]').disabled"
     )
+    await browser.click_named("dialog[open] button", "Создать персональную ссылку")
+    await process_catalog_request(engine)
+    await browser.wait(
+        "document.querySelector('dialog[open] input[readonly]')?.value.includes('ws_invite_')"
+    )
+    await browser.assert_button_text_fits()
+    start = await browser.js(
+        "new URL(document.querySelector('dialog[open] input[readonly]').value)"
+        ".searchParams.get('startapp')"
+    )
+    guest = signed(start_param=start, user=json.dumps({"id": 129, "username": "unknown_account"}))
+    added = await browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": f"window.Telegram.WebApp.initData = {json.dumps(guest)};"},
+    )
+    await browser.call("Page.navigate", {"url": f"{origin}/miniapp/"})
+    await process_catalog_request(engine)
+    await browser.wait(
+        "document.querySelector('#workspace-content')?.innerText.includes('Световик')"
+    )
+    await browser.click_named("#workspace-content button", "Принять")
+    await process_catalog_request(engine)
+    await browser.click_named("#workspace-content a", "Открыть коллектив")
+    await browser.wait("document.querySelector('h1')?.textContent === 'Коллектив А'")
+    await browser.call("Page.removeScriptToEvaluateOnNewDocument", added)
+    await browser.call(
+        "Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&band={group_id}&view=team"}
+    )
+    await browser.click_named("#workspace-content button", "+ Добавить участников")
+    await browser.click_named("dialog[open] button", "Пригласить по @username")
+    await browser.js("document.getElementById('team-roles-input').value = 'Световик'")
     async with PostgresUnitOfWork(engine) as uow:
         (person,) = await uow.store.find(User, telegram_id=3)
         person.username, person.username_seen_at = "light_artist", now()

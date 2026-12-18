@@ -611,6 +611,8 @@ class Staffing:
                     )
                 if not require_response and user_id == self.user.id and old.status == "accepted":
                     return await self.approve_replacement(old.id, old.version, force=force)
+                if not require_response and old.notified_at is None:
+                    await self.notify(user_id, "invitation", old)
                 return old
         busy, _ = await self.conflicts(user_id, event.date, exclude=event.id)
         require(force or not busy, "staff_busy")

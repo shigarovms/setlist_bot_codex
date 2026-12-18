@@ -11,6 +11,7 @@ from setlist_bot.domain.entities import (
     Group,
     Membership,
     Outbox,
+    PersonalInvitation,
     StaffContact,
     User,
     now,
@@ -23,7 +24,9 @@ class Team:
         self.store, self.user = store, user
         self.groups = Groups(store, user)
 
-    async def invite(self, group_id: UUID, target: UUID, roles: list[str]) -> Membership:
+    async def invite(
+        self, group_id: UUID, target: UUID, roles: list[str], *, send: bool = True
+    ) -> Membership:
         from setlist_bot.application.role_dictionary import RoleDictionary
 
         group = await self.groups.access(group_id, admin=True)
@@ -40,18 +43,25 @@ class Team:
         names = [name for name in names if name not in current]
         if not names:
             return member
-        if member.requested_roles and set(member.requested_roles) == set(names):
+        if member.invitation and member.invitation.get("roles") == names:
+            try:
+                await self.validate(member)
+                if send and not await self.store.find(
+                    Outbox,
+                    support_kind="team",
+                    group_id=group_id,
+                    payload={"member_id": str(member.id), "version": member.version},
+                ):
+                    await self.queue(member)
+                return member
+            except AppError:
+                pass
+        if send and member.requested_roles and set(member.requested_roles) == set(names):
             already = member.status == "active"
             await self.groups.decide_member(group_id, member.id, True, member.version)
             if already:
                 await self.notice(member, "team_joined")
             return member
-        if member.invitation and member.invitation.get("roles") == names:
-            try:
-                await self.validate(member)
-                return member
-            except AppError:
-                pass
         member.version += 1
         if member.review_messages:
             from setlist_bot.application.join_requests import queue_review
@@ -67,7 +77,8 @@ class Team:
         if member.status != "active":
             member.status = "invited"
         await self.store.flush()
-        await self.queue(member)
+        if send:
+            await self.queue(member)
         record_activity(self.store, self.user, "team_invited", member.id)
         return member
 
@@ -130,6 +141,10 @@ class Team:
                 ] or None
         elif member.status != "active":
             member.status = "pending" if member.requested_roles else "left"
+        for link in await self.store.find(
+            PersonalInvitation, membership_id=member.id, membership_version=expected, state="open"
+        ):
+            link.state = "accepted" if accept else "declined"
         member.invitation = None
         member.version += 1
         if member.status == "pending":
@@ -165,6 +180,16 @@ class Team:
         member = await self.store.get(Membership, identifier, lock=True)
         require(member.version == expected and member.invitation is not None, "input_expired")
         assert member.invitation is not None
+        links = await self.store.find(
+            PersonalInvitation, membership_id=member.id, membership_version=expected, state="open"
+        )
+        if links:
+            await self.validate(member)
+            member.version += 1
+            for link in links:
+                link.membership_version = member.version
+            await self.queue(member)
+            return member
         roles = member.invitation["roles"]
         member.invitation = None
         return await self.invite(member.group_id, member.user_id, roles)

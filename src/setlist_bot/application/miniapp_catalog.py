@@ -16,6 +16,7 @@ from setlist_bot.application.concert_details import ConcertDetails
 from setlist_bot.application.exports import PdfRenderer
 from setlist_bot.application.importing import Importer
 from setlist_bot.application.miniapp import MiniDrafts, editor_song
+from setlist_bot.application.personal_invitations import PERSONAL_LINK_KIND, PersonalInvitations
 from setlist_bot.application.repertoire_import import RepertoireImport
 from setlist_bot.application.support import WORKSPACE_SUPPORT_KIND, Support, workspace_support_text
 from setlist_bot.application.workspace_band_settings import (
@@ -80,6 +81,7 @@ CATALOG_OPERATIONS = {
     "profile_action": PROFILE_KIND,
     "support_submit": WORKSPACE_SUPPORT_KIND,
     "band_trash_action": BAND_TRASH_KIND,
+    "personal_link_action": PERSONAL_LINK_KIND,
     "duration_save": "miniapp_duration",
 }
 
@@ -251,14 +253,23 @@ class MiniCatalog:
         bot_username: str = "",
         miniapp_key: bytes = b"",
         browser: bool = False,
+        signed_username: str | None = None,
     ) -> dict[str, Any]:
         target = await self.target(session)
         group_id, concert = target.group_id, target.concert
         kind = CATALOG_OPERATIONS[operation]
-        account = kind in (PROFILE_KIND, SCHEDULE_KIND, WORKSPACE_SUPPORT_KIND, BAND_TRASH_KIND)
+        account = kind in (
+            PROFILE_KIND,
+            SCHEDULE_KIND,
+            WORKSPACE_SUPPORT_KIND,
+            BAND_TRASH_KIND,
+            PERSONAL_LINK_KIND,
+        )
         if group_id is None:
             require(account, "forbidden")
-            return await self.queue_account(target, kind, payload, miniapp_key, browser=browser)
+            return await self.queue_account(
+                target, kind, payload, miniapp_key, browser=browser, signed_username=signed_username
+            )
         require(not account, "forbidden")
         workspace_operations = ("shared_action", "export_action", "roster_action")
         gig_operations = ("gig_reply", "gig_replacement")
@@ -409,6 +420,7 @@ class MiniCatalog:
         miniapp_key: bytes,
         *,
         browser: bool = False,
+        signed_username: str | None = None,
     ) -> dict[str, Any]:
         session = await self.store.get(Confirmation, target.parent.id, lock=True)
         require(session.expires_at > now(), "miniapp_expired")
@@ -422,6 +434,12 @@ class MiniCatalog:
             details = {"profile": WorkspaceProfile.command(payload)}
         elif kind == BAND_TRASH_KIND:
             details = {"trash": WorkspaceBandTrash.command(payload)}
+        elif kind == PERSONAL_LINK_KIND:
+            details = {
+                "personal_link": await PersonalInvitations(self.store, self.user).command(
+                    payload, signed_username
+                )
+            }
         elif kind == WORKSPACE_SUPPORT_KIND:
             details = {
                 "support": {
@@ -584,7 +602,13 @@ class MiniCatalog:
             "miniapp_expired",
         )
         result = dict(data.get("result", {}))
-        if data["kind"] in (SCHEDULE_KIND, PROFILE_KIND, WORKSPACE_SUPPORT_KIND, BAND_TRASH_KIND):
+        if data["kind"] in (
+            SCHEDULE_KIND,
+            PROFILE_KIND,
+            WORKSPACE_SUPPORT_KIND,
+            BAND_TRASH_KIND,
+            PERSONAL_LINK_KIND,
+        ):
             require(row.expires_at > now(), "input_expired")
         if capsule := result.pop("calendar_capsule", None):
             require(data["kind"] == SCHEDULE_KIND and bool(miniapp_key), "input_expired")
@@ -622,6 +646,13 @@ class MiniCatalog:
         )
         if data["status"] != "pending":
             return dict(data.get("result", {}))
+        if data["kind"] == PERSONAL_LINK_KIND:
+            require(group_id is None and concert is None, "forbidden")
+            result_link = await PersonalInvitations(self.store, self.user).apply(
+                data["personal_link"]
+            )
+            row.command = json.dumps({**data, "status": "saved", "result": result_link})
+            return result_link
         if data["kind"] == SCHEDULE_KIND:
             require(group_id is None and concert is None, "forbidden")
             result_schedule = await WorkspaceSchedule(self.store, self.user).apply(

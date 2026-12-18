@@ -327,6 +327,9 @@ class WorkspaceRoster:
                     "role": roles[slot.role_id],
                     "person": person_caption(people[person], registered=True),
                     "profile_url": fallback_profile(people[person]),
+                    "reference": f"@{people[person].username}"
+                    if people[person].username
+                    else str(people[person].telegram_id),
                     "self": self.user.id == person,
                     "status": status(*conflicts[person]),
                 }

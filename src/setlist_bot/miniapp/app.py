@@ -17,6 +17,7 @@ from setlist_bot.application.importing import Importer
 from setlist_bot.application.miniapp import MiniDrafts
 from setlist_bot.application.miniapp_catalog import CATALOG_OPERATIONS, MiniCatalog
 from setlist_bot.application.onboarding import Onboarding
+from setlist_bot.application.personal_invitations import PersonalInvitations
 from setlist_bot.application.ports import Store
 from setlist_bot.application.repertoire_import import RepertoireImport
 from setlist_bot.application.support import Support, workspace_support_text
@@ -144,6 +145,7 @@ async def asset(request: web.Request) -> web.Response:
         "bot-labels.js": "text/javascript",
         "workspace.js": "text/javascript",
         "workspace-launch.js": "text/javascript",
+        "workspace-personal-link.js": "text/javascript",
         "draft-paste.js": "text/javascript",
         "workspace-onboarding.js": "text/javascript",
         "repertoire-import.js": "text/javascript",
@@ -187,7 +189,7 @@ async def login_config(request: web.Request) -> web.Response:
 async def login_begin(request: web.Request) -> web.Response:
     destination = {
         key: str(UUID(request.query[key]))
-        for key in ("invitation", "entry", "join")
+        for key in ("invitation", "entry", "join", "link")
         if key in request.query
     }
     require(len(destination) <= 1, "input")
@@ -228,7 +230,13 @@ async def login_callback(request: web.Request) -> web.Response:
                 user = await authenticated_user(uow.store, actor, name=login.name)
                 target = "/miniapp/"
                 if destination:
-                    view = "my-gigs" if "invitation" in destination else "onboarding"
+                    view = (
+                        "personal-invitation"
+                        if "link" in destination
+                        else "my-gigs"
+                        if "invitation" in destination
+                        else "onboarding"
+                    )
                     target += "?" + urlencode({"workspace": "1", "view": view, **destination})
                 response = web.Response(status=303, headers={"Location": target})
                 start_session(uow.store, user, response)
@@ -315,6 +323,12 @@ async def api(request: web.Request) -> web.Response:
                 )
             if operation == "onboarding_action" and request.method == "POST":
                 return web.json_response(await Onboarding(uow.store, user).request(payload))
+            if operation == "personal_invitation" and request.method == "GET":
+                return web.json_response(
+                    await PersonalInvitations(uow.store, user).view(
+                        UUID(payload["link"]), signed_username
+                    )
+                )
             if operation == "onboarding_status" and request.method == "GET":
                 result = await Onboarding(uow.store, user).status(UUID(payload["request"]))
                 if "error" in result:
@@ -473,6 +487,10 @@ async def api(request: web.Request) -> web.Response:
                     UUID(payload["band"]), page, PAGE_SIZE, own_only=payload.get("roles") == "1"
                 )
                 team_view["bot_username"] = settings.bot_username
+                if team_view["admin"]:
+                    team_view["personal_links"] = await PersonalInvitations(
+                        uow.store, user
+                    ).listing(UUID(payload["band"]))
                 return web.json_response(team_view)
             if operation == "team_contact" and request.method == "GET":
                 return web.json_response(
@@ -552,6 +570,10 @@ async def api(request: web.Request) -> web.Response:
                     UUID(payload["band"]), UUID(payload["performance"])
                 )
                 roster["bot_username"] = settings.bot_username
+                if roster["admin"]:
+                    roster["personal_links"] = await PersonalInvitations(uow.store, user).listing(
+                        UUID(payload["band"]), UUID(payload["performance"])
+                    )
                 return web.json_response(roster)
             if operation == "performance_trash" and request.method == "GET":
                 page = int(payload.get("page", "0"))
@@ -676,6 +698,7 @@ async def api(request: web.Request) -> web.Response:
                     bot_username=settings.bot_username,
                     miniapp_key=miniapp_key,
                     browser=actor is None,
+                    signed_username=signed_username,
                 )
             elif request.method == "POST" and operation == "export_preview":
                 from setlist_bot.infrastructure.pdf import PdfDocuments

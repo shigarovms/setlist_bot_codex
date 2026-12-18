@@ -28,6 +28,7 @@ from setlist_bot.domain.entities import (
     Group,
     Membership,
     PersonalDraft,
+    PersonalInvitation,
     Revision,
     Submission,
     now,
@@ -249,6 +250,16 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
     async with PostgresUnitOfWork(engine) as uow:
         uow.store.add(DeploymentIdentity(bot_id=1110437563, environment="sandbox"))
         await Team(uow.store, world.admin).invite(world.group.id, world.stranger.id, ["Световик"])
+        link = PersonalInvitation(
+            group_id=world.group.id,
+            issuer_id=world.admin.id,
+            recipient_id=world.stranger.id,
+            reference="@light_guest",
+            expires_at=now() + timedelta(days=7),
+            group_epoch=0,
+            roles=["Световик"],
+        )
+        uow.store.add(link)
         staffing = Staffing(uow.store, world.admin)
         guitar = await staffing.role(world.group.id, "Гитара")
         lineup = await staffing.template(
@@ -290,6 +301,19 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
     headers = {"Authorization": "tma " + signed(), "Origin": config.public_base_url}
     try:
         async with TestClient(TestServer(app)) as client:
+            invite = await client.get(
+                "/miniapp/api/personal_invitation",
+                params={"link": str(link.id)},
+                headers={"Authorization": "tma " + signed(actor=3)},
+            )
+            assert invite.status == 200 and (await invite.json())["state"] == "claim"
+            team_view = await client.get(
+                "/miniapp/api/team",
+                params={"band": str(world.group.id)},
+                headers=headers,
+            )
+            assert team_view.status == 200
+            assert (await team_view.json())["personal_links"][0]["link"] == str(link.id)
             response = await client.get("/miniapp/")
             html = await response.text()
             assert response.status == 200 and "telegram-web-app.js" in html
