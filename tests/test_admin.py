@@ -9,27 +9,49 @@ import pytest_asyncio
 from aiogram import Bot
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import SendMessage
-from aiohttp import CookieJar
+from aiohttp import CookieJar, web
 from aiohttp.test_utils import TestClient, TestServer
+from conftest import invite_fixture_member
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from test_miniapp import settings as miniapp_settings
+from test_miniapp import signed
 from test_telegram import FakeTelegram
 
 from setlist_bot.admin.app import create_app
 from setlist_bot.admin.security import AdminSettings, password_hash, password_matches
+from setlist_bot.application.calendars import Calendars
+from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.support import Support
 from setlist_bot.domain.entities import (
     AdminAudit,
     AdminSession,
+    BusyPeriod,
+    CalendarSubscription,
+    Concert,
+    Confirmation,
+    DeploymentIdentity,
+    GigInvitation,
+    GigSlot,
     Group,
+    LineupTemplate,
     Membership,
     Outbox,
     PersonalDraft,
+    Revision,
     RuntimeStatus,
+    Song,
+    StaffReplacement,
+    Submission,
+    User,
     now,
 )
 from setlist_bot.infrastructure.admin_queries import AdminQueries
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.infrastructure.telemetry import Monitor
 from setlist_bot.main import deliver_one_outbox
+from setlist_bot.miniapp.app import create_app as create_miniapp
+from setlist_bot.miniapp.browser_login import SESSION_COOKIE, start_session
 
 PASSWORD = "Synthetic-admin-password-2026"
 HASH = password_hash(PASSWORD)
@@ -88,6 +110,171 @@ async def seed_ticket(engine, world, text="Нужна помощь"):
         await Support(uow.store, world.admin).configure(-900, "shigarovms")
         await Support(uow.store, world.member).submit(text)
         return (await uow.store.find(Outbox, support_kind="request"))[0].id
+
+
+async def test_delete_user_resets_telegram_account_and_keeps_collective_history(
+    client, engine, world
+):
+    member = world.member
+    group_id, concert_id = world.group.id, world.concert.id
+    ticket = await seed_ticket(engine, world)
+    browser_response = web.Response()
+    async with PostgresUnitOfWork(engine) as uow:
+        store = uow.store
+        account = await store.get(User, member.id)
+        account.profile = {"name": "Old stage name"}
+        account.export_settings = {"font_size": 30}
+        start_session(store, account, browser_response)
+        store.add(DeploymentIdentity(bot_id=1110437563, environment="sandbox"))
+        invitation = await invite_fixture_member(store, world.concert, member)
+        replacement = StaffReplacement(
+            group_id=group_id,
+            concert_id=concert_id,
+            source_id=invitation.id,
+            expires_at=now() + timedelta(days=1),
+        )
+        store.add(replacement)
+        await store.flush()
+        candidate = GigInvitation(
+            group_id=group_id,
+            concert_id=concert_id,
+            slot_id=invitation.slot_id,
+            user_id=world.stranger.id,
+            date=invitation.date,
+            concert_epoch=invitation.concert_epoch,
+            expires_at=replacement.expires_at,
+            replacement_id=replacement.id,
+            status="accepted",
+        )
+        store.add(candidate)
+        slot = await store.get(GigSlot, invitation.slot_id)
+        slot.preferred_user_id = member.id
+        template = LineupTemplate(
+            group_id=group_id,
+            name="Состав",
+            name_key="состав",
+            slots=[{"role_id": str(slot.role_id), "user_id": str(member.id)}],
+        )
+        store.add(template)
+        store.add(
+            BusyPeriod(user_id=member.id, starts_on=world.concert.date, ends_on=world.concert.date)
+        )
+        await Calendars(store, member, Fernet.generate_key().decode()).create(None, "personal")
+        previous = await Setlists(store, member).publish(group_id, concert_id)
+        admin_lists = Setlists(store, world.admin)
+        setlist = await admin_lists.load(group_id, concert_id)
+        await admin_lists.apply(group_id, concert_id, previous.id, setlist.version)
+        pending = await Setlists(store, member).publish(group_id, concert_id)
+        other_draft = PersonalDraft(
+            group_id=group_id, concert_id=concert_id, owner_id=world.admin.id, content={}
+        )
+        store.add(other_draft)
+
+    await login(client)
+    path = f"/users/{member.id}"
+    action = f"/actions/delete_user/{member.id}"
+    fields = extract(await (await client.get(path)).text(), action)
+    response = await client.post(action, data={**fields, "confirmation": "3"})
+    assert response.status == 409
+    assert (await client.get(path)).status == 200
+    fields["confirmation"] = str(member.telegram_id)
+    result = await client.post(action, data=fields, allow_redirects=False)
+    assert result.status == 303 and result.headers["Location"] == "/users?notice=user_deleted"
+    assert (await client.get(path)).status == 404
+    duplicate = await client.post(action, data=fields, allow_redirects=False)
+    assert duplicate.headers["Location"] == "/audit?notice=duplicate"
+    assert "Удалённый пользователь" not in await (await client.get("/users")).text()
+
+    async with PostgresUnitOfWork(engine) as uow:
+        store = uow.store
+        assert not await store.find(User, telegram_id=member.telegram_id)
+        for entity in (Membership, BusyPeriod, Confirmation, GigInvitation):
+            assert not await store.find(entity, user_id=member.id)
+        for entity in (PersonalDraft, CalendarSubscription):
+            assert not await store.find(entity, owner_id=member.id)
+        assert not await store.find(Outbox, id=ticket)
+        assert not await store.find(Outbox, chat_id=member.telegram_id)
+        assert await store.find(PersonalDraft, id=other_draft.id)
+        assert await store.find(Song, id=world.song.id)
+        assert await store.find(Song, id=world.other_song.id)
+        assert (await store.get(GigSlot, slot.id)).preferred_user_id is None
+        cancelled = await store.get(GigInvitation, candidate.id)
+        assert cancelled.status == "cancelled" and cancelled.replacement_id is None
+        assert (await store.get(LineupTemplate, template.id)).slots == [
+            {"role_id": str(slot.role_id)}
+        ]
+        event = await store.get(Concert, concert_id)
+        assert event.lineup_version > world.concert.lineup_version
+        proposal = await store.get(Submission, previous.id)
+        assert proposal.applied and proposal.snapshot == previous.snapshot
+        author = await store.get(User, proposal.author_id)
+        assert author.id != member.id
+        assert author.telegram_id < 0 and not author.profile and not author.username
+        assert await store.find(Revision, proposer_id=author.id, action="proposal_applied")
+        await Setlists(store, world.admin).decline(group_id, concert_id, pending.id)
+        assert not await store.find(Outbox, chat_id=author.telegram_id)
+        assert len(await store.find(AdminAudit, action="delete_user", target=str(member.id))) == 1
+
+    config = miniapp_settings(engine).model_copy(
+        update={"browser_login_secret": SecretStr("test-only")}
+    )
+    async with TestClient(TestServer(create_miniapp(config, engine))) as miniapp:
+        old_cookie = f"{SESSION_COOKIE}={browser_response.cookies[SESSION_COOKIE].value}"
+        path = "/miniapp/api/bands"
+        assert (await miniapp.get(path, headers={"Cookie": old_cookie})).status == 401
+        group_visit = {
+            "Authorization": "tma "
+            + signed(
+                start_param="ws_join_" + group_id.hex,
+                chat_type="supergroup",
+                user=json.dumps({"id": member.telegram_id, "first_name": "Алекс"}),
+            ),
+            "Origin": config.public_base_url,
+        }
+        first_visit = await miniapp.get(
+            "/miniapp/api/onboarding", params={"band": str(group_id)}, headers=group_visit
+        )
+        assert first_visit.status == 200, await first_visit.text()
+        assert (await first_visit.json())["name"] == "Алекс"
+
+        async with PostgresUnitOfWork(engine) as uow:
+            fresh = (await uow.store.find(User, telegram_id=member.telegram_id))[0]
+            assert fresh.id != member.id and fresh.profile == fresh.export_settings == {}
+            assert not await uow.store.find(Membership, user_id=fresh.id)
+
+        joined = await miniapp.post(
+            "/miniapp/api/onboarding_action",
+            headers=group_visit,
+            json={
+                "band": str(group_id),
+                "request": str(uuid4()),
+                "action": "join",
+                "name": "Алекс",
+                "roles": "Гитара",
+            },
+        )
+        assert joined.status == 200, await joined.text()
+        assert (await joined.json())["status"] == "queued"
+
+
+async def test_delete_user_rechecks_ownership_after_form_was_opened(client, engine, world):
+    await login(client)
+    path = f"/users/{world.member.id}"
+    action = f"/actions/delete_user/{world.member.id}"
+    fields = extract(await (await client.get(path)).text(), action)
+    async with PostgresUnitOfWork(engine) as uow:
+        group = await uow.store.get(Group, world.group.id)
+        group.owner_id = world.member.id
+        group.deleted_at = now()
+    response = await client.post(
+        action, data={**fields, "confirmation": str(world.member.telegram_id)}
+    )
+    assert response.status == 409 and "передайте владение" in await response.text()
+    page = await (await client.get(path)).text()
+    assert "передайте владение" in page and action not in page
+    async with PostgresUnitOfWork(engine) as uow:
+        assert await uow.store.find(User, id=world.member.id)
+        assert not await uow.store.find(AdminAudit, action="delete_user")
 
 
 def test_password_encoding_and_production_guard():

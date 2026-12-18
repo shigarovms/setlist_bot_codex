@@ -988,6 +988,13 @@ class PostgresStore:
     async def lock_chat(self, chat_id: int) -> None:
         await self.session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": chat_id})
 
+    async def reset_bot_user(self, identifier: UUID, telegram_id: int) -> str:
+        result = await self.session.execute(
+            text("SELECT public.reset_bot_user(:identifier, :telegram_id)"),
+            {"identifier": identifier, "telegram_id": telegram_id},
+        )
+        return cast(str, result.scalar_one())
+
     async def lock_people(self, identifiers: set[UUID]) -> None:
         # RU: Блокировки людей берутся до коллективов, в одном порядке между группами.
         # EN: Cross-band reservations serialize per person; no unrelated bands are blocked.

@@ -73,7 +73,7 @@ class AdminQueries:
     async def overview(self) -> dict[str, Any]:
         return await self.one(
             """SELECT
-          (SELECT count(*) FROM users) AS users,
+          (SELECT count(*) FROM users WHERE telegram_id > 0) AS users,
           (SELECT count(*) FROM groups WHERE deleted_at IS NULL) AS groups,
           (SELECT count(*) FROM concerts WHERE deleted_at IS NULL AND date >= :today)
             AS concerts,
@@ -117,7 +117,8 @@ class AdminQueries:
             u.language,u.last_seen_at,
             (SELECT count(*) FROM memberships m WHERE m.user_id=u.id AND
             m.status='active') AS groups
-            FROM users u WHERE (u.display_name ILIKE :q OR u.telegram_id::text ILIKE :q
+            FROM users u WHERE u.telegram_id > 0 AND
+              (u.display_name ILIKE :q OR u.telegram_id::text ILIKE :q
               OR u.username ILIKE :q OR ('@'||u.username) ILIKE :q)
             ORDER BY u.telegram_id LIMIT :limit OFFSET :offset""",
             "groups": """
@@ -210,10 +211,18 @@ class AdminQueries:
 
     async def user(self, identifier: UUID) -> dict[str, Any]:
         return await self.one(
-            "SELECT id,telegram_id,display_name,username,username_seen_at,language,last_seen_at "
-            "FROM users WHERE id=:id",
+            "SELECT id,telegram_id,display_name,username,username_seen_at,language,last_seen_at,"
+            "EXISTS (SELECT 1 FROM groups WHERE owner_id=:id) AS owns_groups "
+            "FROM users WHERE id=:id AND telegram_id > 0",
             id=identifier,
         )
+
+    async def can_delete_user(self) -> bool:
+        row = await self.one(
+            "SELECT has_function_privilege('public.reset_bot_user(uuid,bigint)', 'EXECUTE') "
+            "AS allowed"
+        )
+        return bool(row["allowed"])
 
     async def memberships(
         self, *, group: UUID | None = None, user: UUID | None = None, query: str = "", page: int = 0

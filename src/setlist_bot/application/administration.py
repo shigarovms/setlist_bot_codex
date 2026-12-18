@@ -43,7 +43,15 @@ class Administration:
         )
         self.store.add(audit)
         await self.store.flush()
-        if action == "role_save":
+        if action == "delete_user":
+            confirmation = values.get("confirmation", "").strip()
+            require(
+                confirmation.isascii() and confirmation.isdecimal() and len(confirmation) <= 16,
+                "confirmation",
+            )
+            result = await self.store.reset_bot_user(identifier, int(confirmation))
+            require(result == "deleted", result)
+        elif action == "role_save":
             from setlist_bot.application.role_dictionary import RoleDictionary
 
             row = await RoleDictionary(self.store).save(

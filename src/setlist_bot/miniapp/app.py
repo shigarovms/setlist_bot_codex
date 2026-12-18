@@ -197,9 +197,6 @@ async def login_begin(request: web.Request) -> web.Response:
 async def authenticated_user(
     store: Store, actor: int, *, name: str = "", username: str = "", language: str = "ru"
 ) -> User:
-    users = await store.find(User, telegram_id=actor)
-    if users:
-        return users[0]
     await store.lock_chat(actor)
     users = await store.find(User, telegram_id=actor)
     if users:

@@ -23,7 +23,7 @@ PRODUCTION = Path("/opt/setlist_bot_codex")
 SANDBOX = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_web_admin"
 CONTAINER = "setlist_bot_codex-db-1"
-SCHEMA = "3cf7a211bf66"
+SCHEMA = "91dc2b8a670f"
 READ_TABLES = (
     "users",
     "professional_roles",
@@ -72,6 +72,7 @@ def grants(role, database, actions):
         f'GRANT CONNECT ON DATABASE "{database}" TO "{role}"',
         f'GRANT USAGE ON SCHEMA public TO "{role}"',
         f'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM "{role}"',
+        f'REVOKE EXECUTE ON FUNCTION public.reset_bot_user(uuid, bigint) FROM "{role}"',
         "GRANT SELECT ON " + ",".join(READ_TABLES) + f' TO "{role}"',
         f'GRANT SELECT(id) ON personal_drafts TO "{role}"',
     ]
@@ -90,6 +91,7 @@ def grants(role, database, actions):
             f'GRANT INSERT,UPDATE ON professional_roles TO "{role}"',
             f'GRANT INSERT,UPDATE ON support_cases TO "{role}"',
             f'GRANT INSERT ON outbox,chat_bindings TO "{role}"',
+            f'GRANT EXECUTE ON FUNCTION public.reset_bot_user(uuid, bigint) TO "{role}"',
         ]
     return ";\n".join(statements) + ";\n"
 

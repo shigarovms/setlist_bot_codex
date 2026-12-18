@@ -589,6 +589,8 @@ class Setlists:
         from setlist_bot.domain.concerts import concert_label
 
         author = await self.store.get(User, proposal.author_id)
+        if author.telegram_id <= 0:
+            return
         concert = await self.store.get(Concert, proposal.concert_id)
         if author.language == "en":
             result = (

@@ -179,6 +179,10 @@ async def browser_session(store: Store, request: web.Request) -> Confirmation:
         require(row.expires_at > now() and data.get("kind") == "browser_session", "miniapp_auth")
         digest = hashlib.sha256(ticket.encode()).hexdigest()
         require(hmac.compare_digest(data["digest"], digest), "miniapp_auth")
+        # Account deletion uses this same lock before revoking browser sessions.
+        await store.lock_chat(row.chat_id)
+        row = await store.get(Confirmation, row.id, lock=True)
+        require(row.expires_at > now(), "miniapp_auth")
         return row
     except (ValueError, AppError):
         raise AppError("miniapp_auth") from None

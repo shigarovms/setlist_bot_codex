@@ -86,6 +86,7 @@ def render(request: web.Request, title: str, body: str, section: str = "") -> we
         "saved": "Изменения сохранены. Действие записано в журнал.",
         "queued": "Ответ поставлен в очередь. Статус доставки появится в обращении.",
         "duplicate": "Эта форма уже была обработана. Повторное действие не выполнено.",
+        "user_deleted": "Аккаунт удалён. При следующем входе бот создаст новый профиль.",
     }
     return web.Response(
         text=v.page(
@@ -165,6 +166,8 @@ async def boundary(request: web.Request, handler: HANDLER) -> web.StreamResponse
         )
         if exc.code == "conflict":
             message = "Данные изменились после открытия формы. Обновите страницу и проверьте последние действия."
+        elif exc.code == "account_owns_groups":
+            message = "Сначала передайте владение всеми коллективами этого пользователя, включая коллективы в корзине."
         response = web.Response(status=409, text=message)
     except Exception as exc:
         logger.error("Admin request failed (%s)", type(exc).__name__)
@@ -603,11 +606,35 @@ async def user_detail(request: web.Request) -> web.Response:
             for row in rows[:PAGE_SIZE]
         ],
     )
+    content += v.pagination("/users/" + str(identifier), "", "", page_number, len(rows) > PAGE_SIZE)
+    if not request.app[STATE].settings.read_only and await queries.can_delete_user():
+        content += '<section class="panel"><h2>Удалить аккаунт из бота</h2>'
+        if user["owns_groups"]:
+            content += (
+                '<p class="hint">Сначала передайте владение всеми коллективами этого '
+                "пользователя, включая коллективы в корзине.</p>"
+            )
+        else:
+            content += (
+                "<p>Будут удалены профиль, членство, участия и приглашения на выступления, "
+                "личные черновики, настройки и ссылки на календарь. "
+                "Общие сет-листы и репертуар сохранятся. Действие необратимо.</p>"
+                + action_form(
+                    request,
+                    "delete_user",
+                    identifier,
+                    f"<label>Для подтверждения введите Telegram ID {v.h(user['telegram_id'])}"
+                    '<input name="confirmation" inputmode="numeric" pattern="[0-9]+" '
+                    'maxlength="16" required autocomplete="off"></label>',
+                    "Удалить аккаунт",
+                    danger=True,
+                )
+            )
+        content += "</section>"
     return render(
         request,
         user["display_name"] or "Пользователь",
-        content
-        + v.pagination("/users/" + str(identifier), "", "", page_number, len(rows) > PAGE_SIZE),
+        content,
         "users",
     )
 
@@ -1200,6 +1227,7 @@ async def action(request: web.Request) -> web.Response:
     ):
         raise web.HTTPForbidden(text="Подпись формы неверна. Обновите страницу.")
     allowed = {
+        "delete_user",
         "role_save",
         "support_reply",
         "support_close",
@@ -1216,6 +1244,8 @@ async def action(request: web.Request) -> web.Response:
     }
     if action_name not in allowed:
         raise web.HTTPNotFound()
+    if action_name == "delete_user" and not await state.queries.can_delete_user():
+        raise web.HTTPForbidden(text="Удаление аккаунтов не включено для этого подключения.")
     if state.settings.contour == "production" and action_name not in ("logout", "revoke_sessions"):
         processes = await state.queries.runtime()
         compatible = any(
@@ -1268,6 +1298,8 @@ async def action(request: web.Request) -> web.Response:
         response = web.HTTPSeeOther("/login")
         response.del_cookie(cookie_name(request))
         return response
+    if action_name == "delete_user":
+        return web.HTTPSeeOther("/users?notice=user_deleted")
     destination = (
         "/roles"
         if action_name == "role_save"

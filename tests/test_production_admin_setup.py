@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from setlist_bot.application.administration import Administration
 from setlist_bot.application.support import Support
-from setlist_bot.domain.entities import Group, Membership, Outbox, PersonalDraft
+from setlist_bot.domain.entities import Group, Membership, Outbox, PersonalDraft, User
 from setlist_bot.infrastructure.admin_queries import AdminQueries
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.infrastructure.runtime import SCHEMA_REVISION
@@ -118,6 +118,7 @@ async def test_dedicated_role_can_use_console_without_reading_drafts_or_deleting
         for sql in (
             "SELECT content FROM personal_drafts",
             "DELETE FROM songs",
+            "DELETE FROM users",
             "DELETE FROM admin_audit",
             "UPDATE admin_audit SET actor='forged'",
             "SELECT content FROM export_files",
@@ -132,8 +133,16 @@ async def test_dedicated_role_can_use_console_without_reading_drafts_or_deleting
             with pytest.raises(ProgrammingError):
                 async with limited.begin() as connection:
                     await connection.execute(text("UPDATE groups SET reminders_enabled=false"))
+            assert not await queries.can_delete_user()
         else:
+            assert await queries.can_delete_user()
             async with PostgresUnitOfWork(limited) as uow:
+                await Administration(uow.store, "operator").execute(
+                    "delete_user",
+                    world.stranger.id,
+                    {"confirmation": str(world.stranger.telegram_id)},
+                    uuid4().hex,
+                )
                 await Administration(uow.store, "operator").execute(
                     "restore_group", world.group.id, {"epoch": "1", "confirmed": "yes"}, uuid4().hex
                 )
@@ -174,10 +183,12 @@ async def test_dedicated_role_can_use_console_without_reading_drafts_or_deleting
             async with PostgresUnitOfWork(engine) as uow:
                 group = await uow.store.get(Group, world.group.id)
                 assert not group.reminders_enabled and group.owner_id == world.member.id
+                assert not await uow.store.find(User, id=world.stranger.id)
             async with engine.begin() as connection:
                 for statement in setup.grants(role, database, False).split(";"):
                     if statement.strip():
                         await connection.execute(text(statement))
+            assert not await queries.can_delete_user()
             with pytest.raises(ProgrammingError):
                 async with limited.begin() as connection:
                     await connection.execute(text("UPDATE groups SET reminders_enabled=true"))
