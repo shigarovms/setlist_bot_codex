@@ -1,19 +1,21 @@
+from datetime import date
 from itertools import count
 
 import pytest
 from sqlalchemy import event
 
 from setlist_bot.application.setlists import Setlists
-from setlist_bot.domain.concerts import parse_concert, today
+from setlist_bot.domain.concerts import parse_concert
 from setlist_bot.domain.entities import Confirmation, Outbox
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.transport.telegram import Processor
 
 
 @pytest.mark.parametrize("value", ["22 декабря", "22 дек", "22.12"])
-def test_current_year_date_forms(value):
-    parsed, title = parse_concert(value)
-    assert (parsed.year, parsed.month, parsed.day) == (today().year, 12, 22) and not title
+def test_current_year_date_forms(value, monkeypatch):
+    current = date(2026, 12, 22)
+    monkeypatch.setattr("setlist_bot.domain.concerts.today", lambda: current)
+    assert parse_concert(value) == (current, "")
 
 
 async def test_snapshot_batches_duplicate_song_reads(engine, world):
