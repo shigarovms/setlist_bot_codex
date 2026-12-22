@@ -458,6 +458,13 @@ table(
     UniqueConstraint("chat_id", "message_id"),
 )
 table(
+    e.PdfBackground,
+    "pdf_backgrounds",
+    col("group_id", Uuid, ForeignKey("groups.id", ondelete="CASCADE"), index=True),
+    col("name", String(80)),
+    col("content", LargeBinary),
+)
+table(
     e.ExportSnapshot,
     "export_snapshots",
     tenant(),
@@ -827,6 +834,15 @@ table(
 class PostgresStore:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def pdf_backgrounds(self, group_id: UUID) -> list[tuple[UUID, str]]:
+        backgrounds = metadata.tables["pdf_backgrounds"]
+        rows = await self.session.execute(
+            select(backgrounds.c.id, backgrounds.c.name)
+            .where(backgrounds.c.group_id == group_id)
+            .order_by(backgrounds.c.name, backgrounds.c.id)
+        )
+        return [(cast(UUID, identifier), cast(str, name)) for identifier, name in rows]
 
     async def publication_delivery(
         self, identifier: UUID, group_id: UUID, concert_id: UUID, chat_id: int

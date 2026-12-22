@@ -35,11 +35,18 @@ from setlist_bot.application.workspace_setlists import WorkspaceSetlists
 from setlist_bot.application.workspace_staffing import WorkspaceStaffing
 from setlist_bot.application.workspace_team import WorkspaceTeam, text_field
 from setlist_bot.application.workspace_timing import WorkspaceTiming
-from setlist_bot.domain.entities import Confirmation, User, now
+from setlist_bot.domain.entities import Confirmation, PdfBackground, User, now
 from setlist_bot.domain.miniapp_auth import verify_identity
 from setlist_bot.domain.rules import AppError, require
 from setlist_bot.domain.telegram_identity import normalized_username
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
+from setlist_bot.infrastructure.pdf_pages import (
+    MAX_BACKGROUND_BYTES,
+    background_image,
+    background_pages,
+    pdf_page_count,
+    pdf_page_image,
+)
 from setlist_bot.infrastructure.runtime import check_schema
 from setlist_bot.miniapp.browser_login import (
     CALLBACK_PATH,
@@ -72,7 +79,7 @@ HEADERS = {
         "default-src 'self'; "
         f"script-src 'self' https://telegram.org 'sha256-{INITIAL_THEME_HASH}'; "
         "style-src 'self'; "
-        "connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; "
         "frame-ancestors https://web.telegram.org https://*.telegram.org"
     ),
 }
@@ -108,6 +115,15 @@ async def errors(
         response = web.json_response(result, status=status)
     except (ValueError, TypeError, KeyError, IndexError):
         response = web.json_response({"error": "input", "message": tr("ru", "input")}, status=400)
+    except web.HTTPRequestEntityTooLarge:
+        code = (
+            "pdf_background_size"
+            if request.match_info.get("operation", "").startswith("export_background_")
+            else "input"
+        )
+        response = web.json_response(
+            {"error": code, "message": tr(request.get(LANGUAGE, "ru"), code)}, status=413
+        )
     except web.HTTPException as exc:
         response = web.Response(status=exc.status, text=exc.reason, headers=exc.headers)
     except Exception as exc:
@@ -269,6 +285,10 @@ async def logout(request: web.Request) -> web.Response:
 async def api(request: web.Request) -> web.Response:
     settings = request.app[SETTINGS]
     operation = request.match_info["operation"]
+    background_upload = request.method == "POST" and operation in (
+        "export_background_inspect",
+        "export_background_save",
+    )
     if request.method == "POST" and request.headers.get("Origin") != settings.public_base_url:
         raise AppError("miniapp_auth")
     header = request.headers.get("Authorization", "")
@@ -287,7 +307,17 @@ async def api(request: web.Request) -> web.Response:
             {"error": "busy", "message": "Попробуйте позже / Try again"}, status=503
         )
     async with request.app[GATE]:
-        payload = await request.json() if request.method == "POST" else dict(request.query)
+        # Do not keep a user or band database lock while a phone uploads the source.
+        upload_bytes = (
+            await request.clone(client_max_size=MAX_BACKGROUND_BYTES + 1).read()
+            if background_upload
+            else b""
+        )
+        payload = (
+            await request.json()
+            if request.method == "POST" and not background_upload
+            else dict(request.query)
+        )
         if not isinstance(payload, dict):
             raise ValueError("Expected an object")
         async with PostgresUnitOfWork(request.app[ENGINE]) as uow:
@@ -700,6 +730,32 @@ async def api(request: web.Request) -> web.Response:
                     browser=actor is None,
                     signed_username=signed_username,
                 )
+            elif background_upload:
+                target = await MiniCatalog(service).target(identifier)
+                require(target.shared and target.concert is not None, "forbidden")
+                assert target.group_id is not None
+                await service.groups.access(target.group_id, admin=True)
+                if operation == "export_background_inspect":
+                    result = {"pages": await asyncio.to_thread(background_pages, upload_bytes)}
+                else:
+                    name = text_field(payload, "name", 80)
+                    upload = UUID(payload["request_id"])
+                    rows = await uow.store.find(PdfBackground, id=upload)
+                    if rows:
+                        background = rows[0]
+                        require(
+                            background.group_id == target.group_id and background.name == name,
+                            "conflict",
+                        )
+                    else:
+                        content = await asyncio.to_thread(
+                            background_image, upload_bytes, int(payload["page"])
+                        )
+                        background = PdfBackground(
+                            id=upload, group_id=target.group_id, name=name, content=content
+                        )
+                        uow.store.add(background)
+                    result = {"id": str(background.id), "name": background.name}
             elif request.method == "POST" and operation == "export_preview":
                 from setlist_bot.infrastructure.pdf import PdfDocuments
 
@@ -714,7 +770,10 @@ async def api(request: web.Request) -> web.Response:
                 result = await WorkspaceExports(
                     uow.store, user, invitation_id=target.invitation_id
                 ).preview(target.group_id, target.concert.id, command, PdfDocuments())
-            elif request.method == "GET" and operation == "export_download":
+            elif request.method == "GET" and operation in (
+                "export_download",
+                "export_preview_page",
+            ):
                 scoped = MiniCatalog(service)
                 target = await scoped.target(identifier)
                 require(
@@ -731,6 +790,17 @@ async def api(request: web.Request) -> web.Response:
                     uow.store, user, invitation_id=target.invitation_id
                 ).downloads(target.group_id, target.concert.id, record, audience)
                 (file,) = files
+                if operation == "export_preview_page":
+                    require(record.get("delivery") == "preview", "forbidden")
+                    page = int(payload["page"])
+                    count = await asyncio.to_thread(pdf_page_count, file.content)
+                    require(1 <= page <= count, "input")
+                    image = await asyncio.to_thread(pdf_page_image, file.content, page)
+                    return web.Response(
+                        body=image,
+                        content_type="image/png",
+                        headers={"X-PDF-Page-Count": str(count)},
+                    )
                 return web.Response(
                     body=file.content,
                     content_type="application/pdf",

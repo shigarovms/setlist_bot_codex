@@ -18,6 +18,7 @@ from setlist_bot.domain.entities import (
     ExportFile,
     ExportSnapshot,
     Group,
+    PdfBackground,
     Song,
     User,
     now,
@@ -26,7 +27,7 @@ from setlist_bot.domain.export_settings import settings, workspace_settings
 from setlist_bot.domain.rules import flat_content, is_pause, require
 
 Audience = Literal["musicians", "lights"]
-LAYOUT_VERSION = 7
+LAYOUT_VERSION = 8
 
 
 def export_audiences(audience: str) -> tuple[Audience, ...]:
@@ -109,6 +110,7 @@ class Exports:
         back: str,
         reuse: bool = False,
         appearance: dict[str, Any] | None = None,
+        background: UUID | None = None,
     ) -> ExportSnapshot:
         require(approved, "export_approved_only")
         require(self.invitation_id is None or private, "forbidden")
@@ -142,6 +144,7 @@ class Exports:
                 "back": back,
                 "language": group.language,
                 **({"invitation_id": str(self.invitation_id)} if self.invitation_id else {}),
+                **({"background": str(background)} if background is not None else {}),
             },
         )
         if reuse:
@@ -261,6 +264,7 @@ class Exports:
 
         milestone("pdf_requested", export.concert_id, {"group_id": str(export.group_id)})
         result = []
+        background = None
         for target in export_audiences(audience):
             existing = await self.store.find(
                 ExportFile,
@@ -273,6 +277,13 @@ class Exports:
                 result.append((existing[0].filename, existing[0].content))
                 continue
             payload = deepcopy(export.payload)
+            if export.payload.get("background"):
+                if background is None:
+                    background = await self.store.get(
+                        PdfBackground, UUID(export.payload["background"])
+                    )
+                    require(background.group_id == export.group_id, "not_found")
+                payload["background_image"] = background.content
             if target == "lights":
                 payload["snapshot"] = payload["lighting_snapshot"]
             content = await asyncio.to_thread(

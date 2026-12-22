@@ -56,6 +56,7 @@ function button(title, action, attrs = {}) {
 
 export function mountSharedSetlist({ root, sharedHeading, data, language, editorButton, decision, linkedVariant, read, request, refresh, status }) {
   const t = copy[language];
+  const exportLabel = window.Telegram?.WebApp?.initData ? pdfTitle(language) : t.downloadPdf;
   const shared = data.setlist;
   const canDecide = shared.approved || shared.entries.length > 0;
   const actions = el("div", "", { class: "toolbar shared-actions" });
@@ -82,7 +83,7 @@ export function mountSharedSetlist({ root, sharedHeading, data, language, editor
   menu.append(trigger, choices);
   sharedHeading.append(menu);
 
-  if (shared.approved) actions.append(button(t.downloadPdf, () => openExport(shared.version), { class: "primary pdf-export-action" }));
+  if (shared.approved) actions.append(button(exportLabel, () => openExport(shared.version), { class: "primary pdf-export-action" }));
   if (editorButton) actions.append(editorButton);
   const requestCount = el("span", "", { class: "shared-incoming-count", hidden: "" });
   if (data.admin) {
@@ -234,7 +235,7 @@ export function mountSharedSetlist({ root, sharedHeading, data, language, editor
       }
       content.append(list);
       if (row.action === "approved" && result.entries.length)
-        toolbar.append(button(t.downloadPdf, () => openExport(row.number, row.id)));
+        toolbar.append(button(exportLabel, () => openExport(row.number, row.id)));
       const mayApply = row.kind === "submission" ? data.admin : data.can_edit_draft;
       if (mayApply && !shared.approved && !row.applied && !row.declined && !row.stale && row.number !== shared.version) {
         toolbar.append(button(row.kind === "submission" ? t.apply : t.restore, () => {

@@ -18,6 +18,12 @@ const words = withBotLabels("workspace-export", {
     waiting: "Запрос обрабатывается…", ready: "PDF готовы к скачиванию.",
     sent: "PDF отправлены в личный чат с ботом.",
     retry: "Проверить результат",
+    preview: "Предпросмотр", back: "Назад",
+    background: "Фон страницы", savedBackground: "Сохранённый фон", chooseBackground: "Выберите фон",
+    uploadBackground: "Загрузить новый фон", backgroundFile: "Изображение или PDF",
+    backgroundName: "Название фона", saveBackground: "Сохранить для коллектива", pdfPage: "Страница PDF",
+    loadingPage: "Готовим страницу…", previousPage: "Предыдущая страница", nextPage: "Следующая страница",
+    pageOf: (page, count) => `Страница ${page} из ${count}`,
   },
   en: {
     language: "Language", audience: "Audience",
@@ -37,6 +43,12 @@ const words = withBotLabels("workspace-export", {
     waiting: "Processing your request…", ready: "The PDFs are ready to download.",
     sent: "The bot sent the PDFs to your private chat.",
     retry: "Check result",
+    preview: "Preview", back: "Back",
+    background: "Page background", savedBackground: "Saved background", chooseBackground: "Choose a background",
+    uploadBackground: "Upload a new background", backgroundFile: "Image or PDF",
+    backgroundName: "Background name", saveBackground: "Save for the band", pdfPage: "PDF page",
+    loadingPage: "Preparing page…", previousPage: "Previous page", nextPage: "Next page",
+    pageOf: (page, count) => `Page ${page} of ${count}`,
   },
 });
 
@@ -59,10 +71,11 @@ function select(container, id, label, choices, selected) {
   return node;
 }
 
-export function pdfAppearanceFields(container, options, language, prefix = "workspace-pdf") {
+export function pdfAppearanceFields(container, options, language, prefix = "workspace-pdf", afterFont = null) {
   const t = words[language];
   const font = select(container, `${prefix}-font`, t.font,
     Object.entries(options.fonts), options.settings.font);
+  if (afterFont) container.append(afterFont);
   const mode = el("div", "", { class: "pdf-mode", id: prefix + "-mode", role: "group", "aria-label": t.mode });
   const manual = el("div", "", { class: "pdf-manual" });
   const fitted = el("div", "", { class: "pdf-field" });
@@ -150,6 +163,107 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
   return { read, showPages };
 }
 
+function backgroundField(options, t, request, changed) {
+  const root = el("div", "", { class: "pdf-background" });
+  if (!options.can_upload_background && !options.backgrounds?.length)
+    return { root: null, read: () => null, ready: () => true };
+  const enabled = el("input", "", { type: "checkbox", id: "workspace-pdf-background-enabled",
+    "aria-controls": "workspace-pdf-background-options" });
+  const toggle = el("label", "", { class: "pdf-background-toggle", for: enabled.id });
+  toggle.append(enabled, el("span", t.background));
+  const choices = el("div", "", { class: "pdf-background-options", id: "workspace-pdf-background-options" });
+  const saved = el("select", "", { id: "workspace-pdf-background", "aria-label": t.savedBackground });
+  const empty = el("option", t.chooseBackground, { value: "", disabled: "" });
+  saved.append(empty);
+  for (const background of options.backgrounds ?? [])
+    saved.append(el("option", background.name, { value: background.id }));
+  enabled.checked = !!options.background;
+  saved.value = options.background || "";
+  choices.hidden = !enabled.checked;
+  choices.append(saved);
+  root.append(toggle, choices);
+  function update() {
+    choices.hidden = !enabled.checked;
+    changed();
+  }
+  enabled.addEventListener("change", update);
+  saved.addEventListener("change", changed);
+  if (options.can_upload_background) {
+    const upload = el("button", t.uploadBackground, { type: "button", "aria-expanded": "false",
+      "aria-controls": "workspace-pdf-new-background" });
+    const panel = el("div", "", { class: "pdf-background-options", id: "workspace-pdf-new-background", hidden: "" });
+    const file = el("input", "", { type: "file", id: "workspace-pdf-background-file",
+      accept: "image/png,image/jpeg,application/pdf,.png,.jpg,.jpeg,.pdf" });
+    const name = el("input", "", { type: "text", id: "workspace-pdf-background-name", maxlength: "80" });
+    const pageRow = el("div", "", { hidden: "", class: "pdf-background-options" });
+    const page = el("select", "", { id: "workspace-pdf-background-page" });
+    const save = el("button", t.saveBackground, { type: "button", disabled: "" });
+    const status = el("p", "", { role: "status" });
+    let activeFile = null, saving = false, attempt = null;
+    pageRow.append(el("label", t.pdfPage, { for: page.id }), page);
+    panel.append(el("label", t.backgroundFile, { for: file.id }), file, pageRow,
+      el("label", t.backgroundName, { for: name.id }), name, save, status);
+    choices.append(upload, panel);
+    upload.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
+      upload.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden) file.focus();
+    });
+    const updateSave = () => { save.disabled = !activeFile || !name.value.trim() || saving; };
+    name.addEventListener("input", updateSave);
+    file.addEventListener("change", async () => {
+      const selected = file.files[0];
+      activeFile = attempt = null;
+      pageRow.hidden = true;
+      status.textContent = "";
+      updateSave();
+      if (!selected) return;
+      status.textContent = t.waiting;
+      try {
+        const { pages } = await request("export_background_inspect", { file: selected }, "POST");
+        if (file.files[0] !== selected) return;
+        page.replaceChildren(...Array.from({ length: pages }, (_, index) =>
+          el("option", String(index + 1), { value: String(index + 1) })));
+        pageRow.hidden = pages === 1;
+        name.value = selected.name.replace(/\.[^.]+$/, "").slice(0, 80);
+        activeFile = selected;
+        status.textContent = "";
+      } catch (error) {
+        if (file.files[0] === selected) status.textContent = error.message;
+      } finally { updateSave(); }
+    });
+    save.addEventListener("click", async () => {
+      if (!activeFile || saving || !name.value.trim()) return;
+      saving = file.disabled = name.disabled = page.disabled = true;
+      updateSave();
+      const title = name.value.trim(), selectedPage = page.value;
+      if (!attempt || attempt.name !== title || attempt.page !== selectedPage)
+        attempt = { name: title, page: selectedPage, request_id: crypto.randomUUID(), file: activeFile };
+      status.textContent = t.waiting;
+      try {
+        const result = await request("export_background_save", attempt, "POST");
+        saved.append(el("option", result.name, { value: result.id }));
+        saved.value = result.id;
+        file.value = name.value = status.textContent = "";
+        activeFile = attempt = null;
+        panel.hidden = true;
+        upload.setAttribute("aria-expanded", "false");
+        if (enabled.checked) saved.focus();
+        changed();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        saving = file.disabled = name.disabled = page.disabled = false;
+        updateSave();
+      }
+    });
+  }
+  return {
+    root, read: () => enabled.checked ? saved.value || null : null,
+    ready: () => !enabled.checked || !!saved.value,
+  };
+}
+
 export function mountPdfExport({ root, dialog, message, options, language, version, revision, request }) {
   const t = words[language];
   const fields = el("fieldset", "", { class: "pdf-form" });
@@ -165,26 +279,51 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   fields.append(appearance);
   const pdfLanguage = select(fields, "workspace-pdf-language", t.language,
     [["ru", "Русский"], ["en", "English"]], options.language);
-  const { read: readAppearance, showPages } = pdfAppearanceFields(appearance, options, language);
+  const background = backgroundField(options, t, request, selectionChanged);
+  const { read: readAppearance, showPages } = pdfAppearanceFields(
+    appearance, options, language, "workspace-pdf", background.root,
+  );
   const pagePreview = el("div", "", { class: "pdf-page-preview", role: "status" });
   let previewTimer, previewSerial = 0;
   function selection() {
     const settings = audience.value === "lights" ? options.settings : readAppearance();
-    return settings && { audience: audience.value, language: pdfLanguage.value, version, revision, settings };
+    return settings && background.ready() && {
+      audience: audience.value, language: pdfLanguage.value, version, revision,
+      settings, background: background.read(),
+    };
   }
-  const methods = window.Telegram?.WebApp?.initData ? ["telegram", "download"] : ["download", "telegram"];
-  for (const [index, delivery] of methods.entries()) {
-    const button = el("button", t[delivery === "telegram" ? "send" : "download"],
-      { type: "button", ...(index === 0 ? { class: "primary" } : {}) });
+  const methods = [["telegram", t.send], ["preview", t.preview]];
+  if (!window.Telegram?.WebApp?.initData) methods.push(["download", t.download]);
+  let previewButton;
+  for (const [delivery, label] of methods) {
+    const button = el("button", label,
+      { type: "button", ...(delivery === "telegram" ? { class: "primary" } : {}) });
+    if (delivery === "preview") previewButton = button;
     button.addEventListener("click", () => {
       const current = selection();
       if (current) begin({ ...current, action: "generate", delivery });
-      else message.textContent = t.invalidPages;
+      else message.textContent = background.ready() ? t.invalidPages : t.chooseBackground;
     });
     controls.append(button);
   }
   fields.append(pagePreview, controls);
-  root.append(fields, check, downloads);
+  const viewer = el("section", "", { class: "pdf-viewer", hidden: "" });
+  const dialogTitle = dialog.querySelector(":scope > h2");
+  root.append(fields, check, downloads, viewer);
+  let imageUrl = "", imageRequest = 0;
+  const cancelPreview = event => {
+    if (viewer.hidden) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    viewer.querySelector(".pdf-viewer-back")?.click();
+  };
+  dialog.addEventListener("cancel", cancelPreview, true);
+
+  function clearImage() {
+    imageRequest++;
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    imageUrl = "";
+  }
 
   function clearFiles() {
     for (const url of urls.splice(0)) URL.revokeObjectURL(url);
@@ -194,13 +333,19 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     clearTimeout(previewTimer);
     previewSerial++;
     clearFiles();
+    clearImage();
+    if (dialogTitle) dialogTitle.hidden = false;
+    dialog.removeEventListener("cancel", cancelPreview, true);
   }, { once: true });
   function selectionChanged() {
     clearFiles();
     message.textContent = "";
     schedulePreview();
   }
-  for (const node of [pdfLanguage, audience, appearance]) node.addEventListener("change", selectionChanged);
+  for (const node of [pdfLanguage, audience]) node.addEventListener("change", selectionChanged);
+  appearance.addEventListener("change", event => {
+    if (!background.root?.contains(event.target)) selectionChanged();
+  });
   appearance.addEventListener("input", event => {
     if (event.target.type === "number") selectionChanged();
   });
@@ -210,9 +355,9 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   function schedulePreview() {
     clearTimeout(previewTimer);
     const serial = ++previewSerial;
-    appearance.hidden = audience.value === "lights";
+    appearance.classList.toggle("pdf-lights-only", audience.value === "lights");
     const current = selection();
-    pagePreview.textContent = current ? t.counting : t.invalidPages;
+    pagePreview.textContent = current ? t.counting : background.ready() ? t.invalidPages : t.chooseBackground;
     for (const button of controls.children) button.disabled = !current;
     if (!current) return;
     previewTimer = setTimeout(async () => {
@@ -241,6 +386,78 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     }, 180);
   }
 
+  function openViewer(result) {
+    fields.hidden = true;
+    viewer.hidden = false;
+    if (dialogTitle) dialogTitle.hidden = true;
+    const back = el("button", "← " + t.back, { type: "button", class: "pdf-viewer-back" });
+    const stage = el("div", "", { class: "pdf-viewer-stage" });
+    const image = el("img", "", { alt: t.preview, hidden: "" });
+    const status = el("p", "", { role: "status" });
+    const pager = el("div", "", { class: "pdf-viewer-pager" });
+    const previous = el("button", "←", { type: "button", "aria-label": t.previousPage, disabled: "" });
+    const position = el("span", "", { "aria-live": "polite" });
+    const next = el("button", "→", { type: "button", "aria-label": t.nextPage, disabled: "" });
+    const retry = el("button", t.retry, { type: "button", hidden: "" });
+    const versions = el("div", "", { class: "pdf-mode" });
+    let target = result.audience === "lights" ? "lights" : "musicians";
+    let page = 1;
+    back.addEventListener("click", () => {
+      clearImage();
+      viewer.replaceChildren();
+      viewer.hidden = true;
+      fields.hidden = false;
+      if (dialogTitle) dialogTitle.hidden = false;
+      previewButton?.focus();
+    });
+    if (result.audience === "all")
+      for (const key of ["musicians", "lights"]) {
+        const choice = el("button", t[key], { type: "button", value: key });
+        choice.addEventListener("click", () => {
+          if (target === key) return;
+          target = key;
+          page = 1;
+          void show();
+        });
+        versions.append(choice);
+      }
+    previous.addEventListener("click", () => { page--; void show(); });
+    next.addEventListener("click", () => { page++; void show(); });
+    retry.addEventListener("click", show);
+    pager.append(previous, position, next);
+    stage.append(image, status, retry);
+    viewer.replaceChildren(back, el("h2", t.preview), versions, stage, pager);
+    versions.hidden = result.audience !== "all";
+    back.focus();
+    void show();
+
+    async function show() {
+      const serial = ++imageRequest;
+      for (const choice of versions.children)
+        choice.setAttribute("aria-pressed", String(choice.value === target));
+      previous.disabled = next.disabled = true;
+      image.hidden = true;
+      retry.hidden = true;
+      status.textContent = t.loadingPage;
+      try {
+        const file = await request("export_preview_page", { request: result.request, audience: target, page });
+        if (serial !== imageRequest || !dialog.open) return;
+        if (imageUrl) URL.revokeObjectURL(imageUrl);
+        imageUrl = URL.createObjectURL(file.blob);
+        image.src = imageUrl;
+        image.hidden = false;
+        status.textContent = "";
+        position.textContent = t.pageOf(page, file.pages);
+        previous.disabled = page <= 1;
+        next.disabled = page >= file.pages;
+      } catch (error) {
+        if (serial !== imageRequest || !dialog.open) return;
+        status.textContent = error.message;
+        retry.hidden = false;
+      }
+    }
+  }
+
   function begin(body) {
     if (pending) return;
     clearFiles();
@@ -264,6 +481,10 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
       if (result.status === "pending") return;
       if (result.status === "failed") { pending = null; message.textContent = result.message; return; }
       if (result.delivery === "telegram") message.textContent = t.sent;
+      else if (result.delivery === "preview") {
+        message.textContent = "";
+        openViewer(result);
+      }
       else if (result.export) {
         const targets = result.audience === "all" ? ["musicians", "lights"] : [result.audience];
         const files = await Promise.all(targets.map(audience => request("export_download", {

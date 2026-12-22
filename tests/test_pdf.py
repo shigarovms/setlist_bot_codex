@@ -3,12 +3,15 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 
 from setlist_bot.domain.export_settings import workspace_settings
 from setlist_bot.domain.importing import parse_import
+from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.pdf import STAGE_SIZE, PdfDocuments
+from setlist_bot.infrastructure.pdf_pages import background_image, background_pages
 
 
 def sample_payload():
@@ -41,6 +44,23 @@ def reader(data):
 
 def text(pdf):
     return "\n".join(page.extract_text() for page in pdf.pages)
+
+
+@pytest.mark.parametrize("format", ["PNG", "JPEG"])
+def test_background_accepts_png_and_jpeg_as_a_single_page(format):
+    source = BytesIO()
+    Image.new("RGB", (210, 297), color=(0, 0, 0)).save(source, format=format)
+    assert background_pages(source.getvalue()) == 1
+    with Image.open(BytesIO(background_image(source.getvalue(), 1))) as normalized:
+        assert normalized.size == (210, 297)
+        assert normalized.getpixel((40, 40)) == (0, 0, 0)
+    with pytest.raises(AppError, match="input"):
+        background_image(source.getvalue(), 2)
+
+
+def test_background_rejects_non_image_non_pdf_files():
+    with pytest.raises(AppError, match="pdf_background_file"):
+        background_pages(b"PK\x03\x04unsupported")
 
 
 @pytest.mark.parametrize("audience", ["musicians", "lights"])
@@ -80,6 +100,33 @@ def test_musicians_keep_large_type_and_omit_all_technical_song_fields():
     assert "03:43" not in text(pdf) and "BPM" not in text(pdf)
     assert "фиолетовый" not in text(pdf) and "коммент" not in text(pdf)
     assert "Чистое время" not in text(pdf)
+    assert any(value.strip() == "Славик" for value, _ in seen_sizes)
+
+
+@pytest.mark.parametrize("audience", ["musicians", "lights"])
+def test_export_with_dark_background_outlines_all_printed_text(audience):
+    payload = sample_payload()
+    payload["bot_username"] = "ExampleBot"
+    image = BytesIO()
+    Image.new("RGB", (210, 297), color="black").save(image, format="PNG")
+    documents = PdfDocuments()
+    plain = reader(documents.render(payload, audience, "ru", False))
+    payload["background_image"] = image.getvalue()
+    decorated = reader(documents.render(payload, audience, "ru", False))
+    assert len(plain.pages) == len(decorated.pages)
+    assert text(plain) == text(decorated)
+    for default, page in zip(plain.pages, decorated.pages, strict=True):
+        assert not default.images and page.images
+        outlined = 0
+        for operands, opcode in page.get_contents().operations:
+            if opcode == b"BT":
+                mode = 0
+            elif opcode == b"Tr":
+                mode = operands[0]
+            elif opcode in (b"Tj", b"TJ"):
+                assert mode == 2
+                outlined += 1
+        assert outlined >= 3
 
 
 def test_preview_matches_both_pdf_layouts_without_drawing_or_writing_pages(monkeypatch):

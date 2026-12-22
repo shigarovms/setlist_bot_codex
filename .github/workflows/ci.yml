@@ -37,6 +37,7 @@ jobs:
           node-version: "24"
       - run: node tests/miniapp-model.test.mjs
       - run: node tests/miniapp-persistence.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Install a reproducible Chrome Headless Shell for browser tests
         run: |
           chrome_version=140.0.7339.82

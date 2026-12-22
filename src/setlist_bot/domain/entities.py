@@ -264,6 +264,13 @@ class SetlistMessage(Entity):
 
 
 @dataclass(kw_only=True)
+class PdfBackground(Entity):
+    group_id: UUID
+    name: str
+    content: bytes
+
+
+@dataclass(kw_only=True)
 class ExportSnapshot(Entity):
     group_id: UUID
     concert_id: UUID

@@ -1,12 +1,14 @@
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendDocument
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 from pypdf import PdfReader
+from reportlab.pdfgen.canvas import Canvas
 from test_miniapp import settings
 from test_repertoire_workspace_actions import get, headers, post
 from test_repertoire_workspace_music import deliver_request
@@ -15,8 +17,9 @@ from test_workspace_shared_setlist import scope, setup_workspace
 from setlist_bot.application.catalog import Catalog
 from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.workspace_profile import WorkspaceProfile
-from setlist_bot.domain.entities import ExportFile, ExportSnapshot, Membership, User
+from setlist_bot.domain.entities import ExportFile, ExportSnapshot, Membership, PdfBackground, User
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
+from setlist_bot.infrastructure.pdf_pages import pdf_page_image
 from setlist_bot.miniapp.app import create_app
 
 
@@ -149,6 +152,102 @@ async def test_workspace_can_send_one_or_two_pdfs_to_the_authenticated_private_c
     assert [document.type for document in media] == ["document", "document"]
     assert "-musicians-" in media[0].media.filename and "-lights-" in media[1].media.filename
     assert all(document.media.data.startswith(b"%PDF-") for document in media)
+
+
+async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pdf(engine, world):
+    await setup_workspace(engine, world)
+    async with PostgresUnitOfWork(engine) as uow:
+        for group, concert in [(world.group, world.concert), (world.other, world.other_concert)]:
+            lists = Setlists(uow.store, world.admin)
+            await lists.edit_songs(
+                group.id,
+                concert.id,
+                0,
+                [(world.song if group.id == world.group.id else world.other_song).title],
+            )
+            await lists.approve(group.id, concert.id, 1)
+    source = BytesIO()
+    document = Canvas(source, pagesize=(210, 297))
+    for color in ("red", "black"):
+        document.setFillColor(color)
+        document.rect(0, 0, 210, 297, fill=1)
+        document.showPage()
+    document.save()
+    bot = SimpleNamespace(send_document=AsyncMock(), send_media_group=AsyncMock())
+    query = scope(world)
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        admin = await post(client, 1, "open_shared", query)
+        musician = await post(client, 2, "open_shared", query)
+        inspect = "/miniapp/api/export_background_inspect"
+        assert (
+            await client.post(
+                inspect,
+                params=musician,
+                data=source.getvalue(),
+                headers=headers(2),
+            )
+        ).status == 403
+        upload = await client.post(
+            inspect, params=admin, data=source.getvalue(), headers=headers(1)
+        )
+        assert upload.status == 200 and await upload.json() == {"pages": 2}
+        upload_id = str(uuid4())
+        payload = {**admin, "name": "Чёрная афиша", "page": "2", "request_id": upload_id}
+        endpoint = "/miniapp/api/export_background_save"
+        invalid = await client.post(
+            endpoint, params={**payload, "page": "3"}, data=source.getvalue(), headers=headers(1)
+        )
+        assert invalid.status == 403
+        for _ in range(2):
+            saved = await client.post(
+                endpoint, params=payload, data=source.getvalue(), headers=headers(1)
+            )
+            assert saved.status == 200 and (await saved.json())["id"] == upload_id
+        async with PostgresUnitOfWork(engine) as uow:
+            [background] = await uow.store.find(PdfBackground, id=UUID(upload_id))
+            assert Image.open(BytesIO(background.content)).getpixel((40, 40)) == (0, 0, 0)
+
+        config = await get(client, 2, "export_options", **query)
+        assert config["backgrounds"] == [{"id": upload_id, "name": "Чёрная афиша"}]
+        assert not config["can_upload_background"] and config["background"] is None
+        generate = {
+            "action": "generate",
+            "version": 2,
+            "language": "ru",
+            "audience": "musicians",
+            "background": upload_id,
+        }
+        other = await post(
+            client,
+            1,
+            "open_shared",
+            {"band": str(world.other.id), "performance": str(world.other_concert.id)},
+        )
+        foreign = await execute(
+            client, engine, 1, other, {**generate, "delivery": "preview"}, ok=False
+        )
+        assert foreign["error"] == "not_found"
+        preview = await execute(client, engine, 2, musician, {**generate, "delivery": "preview"})
+        assert (await get(client, 2, "export_options", **query))["background"] is None
+        params = {**musician, "request": preview["request"], "page": "1"}
+        endpoint = "/miniapp/api/export_preview_page"
+        assert (await client.get(endpoint, params=params, headers=headers(1))).status == 401
+        result = await client.get(endpoint, params=params, headers=headers(2))
+        assert result.status == 200 and result.headers["X-PDF-Page-Count"] == "1"
+        picture = await result.read()
+        assert picture.startswith(b"\x89PNG")
+
+        sent = await post(
+            client,
+            2,
+            "export_action",
+            {**musician, **generate, "delivery": "telegram", "request_id": str(uuid4())},
+        )
+        assert await deliver_request(engine, sent["request"], bot=bot)
+        assert (await get(client, 2, "export_options", **query))["background"] == upload_id
+        recipient, upload = bot.send_document.await_args.args
+        assert recipient == 2
+        assert pdf_page_image(upload.data, 1) == picture
 
 
 async def test_only_successful_exports_remember_appearance_for_the_current_band(engine, world):

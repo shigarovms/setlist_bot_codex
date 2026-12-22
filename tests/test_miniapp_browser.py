@@ -6,6 +6,8 @@ import json
 import shutil
 import socket
 import subprocess
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlencode
 
 import aiohttp
@@ -45,12 +47,12 @@ async def browser_tab(client, port, process):
     raise AssertionError(f"Chromium test tab did not open (exit code: {process.poll()})")
 
 
-async def process_catalog_request(engine, *, calendar=None):
+async def process_catalog_request(engine, *, calendar=None, bot=None):
     for _ in range(50):
         async with PostgresUnitOfWork(engine) as uow:
             events = await uow.store.find(Outbox, support_kind="catalog", sent=False)
             if events:
-                assert await deliver_catalog(uow, events[0], calendar=calendar)
+                assert await deliver_catalog(uow, events[0], calendar=calendar, bot=bot)
                 return
         await asyncio.sleep(0.1)
     pytest.fail("Catalog request did not reach the bot worker")
@@ -972,7 +974,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.querySelector('dialog[open] .shared-setlist')?.innerText"
                     ".includes('Пауза для настройки')"
                 )
-                await browser.click_named("dialog[open] button", "📄 Скачать PDF")
+                await browser.click_named("dialog[open] button", "Экспорт")
                 await browser.wait("!!document.querySelector('#workspace-pdf-mode')")
                 await browser.call("Page.removeScriptToEvaluateOnNewDocument", shortcut_script)
                 await browser.call(
@@ -989,7 +991,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                             button.textContent.includes('Открыть редактор'));
                     })()
                 """)
-                await browser.click_named("#workspace-content button", "📄 Скачать PDF")
+                await browser.click_named("#workspace-content button", "Экспорт")
                 await browser.wait(
                     "document.querySelector('.pdf-page-preview')?.textContent.includes('Страниц:')"
                 )
@@ -1035,52 +1037,86 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.wait(
                     "document.querySelector('.pdf-count')?.textContent.includes('pt')"
                 )
-                downloads = tmp_path / "downloads"
+                assert await browser.js("""
+                    document.querySelector('.pdf-actions button.primary').textContent
+                        === 'Отправить в личный чат' &&
+                    ![...document.querySelectorAll('.pdf-actions button')]
+                        .some(button => button.textContent === 'Скачать PDF')
+                """)
+                assert await browser.js(
+                    "document.getElementById('workspace-pdf-background-options').hidden"
+                )
+                await browser.js(
+                    "document.getElementById('workspace-pdf-background-enabled').click()"
+                )
+                await browser.click_named(".pdf-background button", "Загрузить новый фон")
+                background_path = tmp_path / "Фон.pdf"
+                from reportlab.pdfgen.canvas import Canvas
+
+                document = Canvas(str(background_path))
+                for color in ("red", "black"):
+                    document.setFillColor(color)
+                    document.rect(0, 0, 595, 842, fill=1)
+                    document.showPage()
+                document.save()
+                dom = await browser.call("DOM.getDocument")
+                result = await browser.call(
+                    "DOM.querySelector",
+                    {
+                        "nodeId": dom["root"]["nodeId"],
+                        "selector": "#workspace-pdf-background-file",
+                    },
+                )
                 await browser.call(
-                    "Browser.setDownloadBehavior",
-                    {"behavior": "allow", "downloadPath": str(downloads)},
+                    "DOM.setFileInputFiles",
+                    {
+                        "nodeId": result["nodeId"],
+                        "files": [str(background_path)],
+                    },
                 )
-                await browser.click_named(".shared-tools button", "Скачать PDF")
+                await browser.wait(
+                    "document.querySelectorAll('#workspace-pdf-background-page option')"
+                    ".length === 2"
+                )
+                await browser.js(
+                    "document.getElementById('workspace-pdf-background-page').value = '2'"
+                )
+                await browser.click_named(".pdf-background button", "Сохранить для коллектива")
+                await browser.wait(
+                    "document.getElementById('workspace-pdf-background')?.value !== ''"
+                )
+                await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)
-                await browser.wait("!!document.querySelector('.workspace-pdf-downloads a')")
-                filename = await browser.js(
-                    "document.querySelector('.workspace-pdf-downloads a').download"
+                await browser.wait("document.querySelector('.pdf-viewer img')?.naturalWidth > 0")
+                await browser.click_named(".pdf-viewer button", "← Назад")
+                assert await browser.js(
+                    "document.getElementById('workspace-pdf-background-enabled').checked"
                 )
-                for _ in range(100):
-                    if (downloads / filename).is_file() and (downloads / filename).stat().st_size:
-                        break
-                    await asyncio.sleep(0.05)
-                assert (downloads / filename).read_bytes().startswith(b"%PDF-")
-                (downloads / filename).unlink()
                 await browser.js("""
                     const audience = document.getElementById('workspace-pdf-audience');
                     audience.value = 'all';
                     audience.dispatchEvent(new Event('change'));
                 """)
                 await browser.wait("document.querySelectorAll('.pdf-page-preview p').length >= 2")
-                await browser.click_named(".shared-tools button", "Скачать PDF")
+                await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)
+                await browser.wait("document.querySelector('.pdf-viewer img')?.naturalWidth > 0")
+                await browser.click_named(".pdf-viewer .pdf-mode button", "Для световика · PDF")
                 await browser.wait(
-                    "document.querySelectorAll('.workspace-pdf-downloads a[download]').length === 2"
+                    "(() => { const page = document.querySelector('.pdf-viewer img');"
+                    " return page?.naturalWidth > page?.naturalHeight; })()"
                 )
-                for index in range(2):
-                    filename = await browser.js(f"""
-                        (() => {{
-                            const links = document.querySelectorAll('.workspace-pdf-downloads a');
-                            const link = links[{index}];
-                            link.click();
-                            return link.download;
-                        }})()
-                    """)
-                    for _ in range(100):
-                        if (downloads / filename).is_file() and (
-                            downloads / filename
-                        ).stat().st_size:
-                            break
-                        await asyncio.sleep(0.05)
-                    assert (downloads / filename).read_bytes().startswith(b"%PDF-")
+                await browser.js("window.nativeBack()")
+                await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
+                bot = SimpleNamespace(send_media_group=AsyncMock())
+                await browser.click_named(".shared-tools button", "Отправить в личный чат")
+                await process_catalog_request(engine, bot=bot)
+                await browser.wait(
+                    "document.querySelector('.shared-tools')?.innerText.includes('PDF отправлены')"
+                )
+                assert len(bot.send_media_group.await_args.args[1]) == 2
                 await browser.click_named(".shared-tools button", "Закрыть")
-                await browser.click_named("#workspace-content button", "📄 Скачать PDF")
+                await browser.click_named("#workspace-content button", "Экспорт")
                 await browser.wait(
                     "document.getElementById('workspace-pdf-audience')?.value === 'all'"
                 )
@@ -2211,9 +2247,11 @@ async def browser_guest_gig(browser, engine, world, origin):
             "document.querySelector('.shared-setlist')?.innerText.includes('Комета')"
         )
         await browser.click_named("#workspace-content button", "Экспорт")
-        await browser.click_named("dialog[open] button", "Скачать PDF")
+        await browser.click_named("dialog[open] button", "Предпросмотр")
         await process_catalog_request(engine)
-        await browser.wait("!!document.querySelector('dialog[open] a[download]:not([hidden])')")
+        await browser.wait(
+            "document.querySelector('dialog[open] .pdf-viewer img')?.naturalWidth > 0"
+        )
         await browser.click_named("dialog[open] button", "Закрыть")
         await browser.click_back("К приглашению")
         await browser.click_back("Моё расписание")

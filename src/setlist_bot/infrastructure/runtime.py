@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from setlist_bot.domain.entities import DeploymentIdentity, now
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 
-SCHEMA_REVISION = "6fb1d78ca29e"
+SCHEMA_REVISION = "35f7b910ab2c"
 LOCK_NAMESPACE = 1397509964
 
 

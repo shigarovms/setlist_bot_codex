@@ -16,7 +16,7 @@ from urllib.request import urlopen
 
 ROOT = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_calendar_reader"
-SCHEMA = "6fb1d78ca29e"
+SCHEMA = "35f7b910ab2c"
 TABLES = (
     "concerts",
     "deployment_identity",

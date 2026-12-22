@@ -10,9 +10,11 @@ from typing import Any, Literal, cast
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.pdfgen.textobject import PDFTextObject
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -59,6 +61,29 @@ class LayoutCanvas(Canvas):
         pass
 
 
+class OutlineCanvas(Canvas):
+    """Keep vector text searchable and give it a light contour over a printed background."""
+
+    def outline(self, size: float) -> None:
+        self.setStrokeColor(colors.white)
+        self.setLineJoin(1)
+        self.setLineWidth(max(0.25, size * 0.053))
+
+    def beginText(
+        self, x: float = 0, y: float = 0, direction: Literal["LTR", "RTL"] | None = None
+    ) -> PDFTextObject:
+        text = super().beginText(x, y, direction=direction)
+        text.setTextRenderMode(2)
+        return text
+
+
+class PrintParagraph(Paragraph):
+    def draw(self) -> None:
+        if isinstance(self.canv, OutlineCanvas):
+            self.canv.outline(self.style.fontSize)
+        super().draw()
+
+
 class LayoutFrame(Frame):
     """Keep ReportLab's frame fitting rules and skip drawing each accepted flowable."""
 
@@ -99,7 +124,7 @@ def title_text(title: str, transliterate: bool) -> str:
 
 def paragraph(text: str, size: int = 14, *, bold: bool = False) -> Paragraph:
     clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
-    return Paragraph(
+    return PrintParagraph(
         escape(clean).replace("\n", "<br/>"),
         ParagraphStyle(
             "text",
@@ -277,10 +302,17 @@ class PdfDocuments:
             if audience == "musicians"
             else self._lights(snapshot, language, transliterate, document.width)
         )
+        image = (
+            ImageReader(BytesIO(payload["background_image"]))
+            if output is not None and payload.get("background_image")
+            else None
+        )
 
         def decorate(canvas: Canvas, doc: BaseDocTemplate) -> None:
             width, height = page_size
             canvas.saveState()
+            if image is not None:
+                canvas.drawImage(image, 0, 0, width, height, preserveAspectRatio=True)
             info = " · ".join(
                 part
                 for part in (
@@ -303,12 +335,18 @@ class PdfDocuments:
             cap_height = cast(TTFont, pdfmetrics.getFont(FONT)).face.capHeight / 1000
             credit_baseline = baseline + (info_size - credit_size) * cap_height
             canvas.setFont(FONT, info_size)
+            if isinstance(canvas, OutlineCanvas):
+                canvas.outline(info_size)
             canvas.drawString(
                 document.leftMargin, baseline, self._shorten(info, info_width, FONT, info_size)
             )
             canvas.setFont(FONT, credit_size)
+            if isinstance(canvas, OutlineCanvas):
+                canvas.outline(credit_size)
             canvas.drawRightString(width - document.rightMargin, credit_baseline, credit)
             canvas.setFont(FONT, 6)
+            if isinstance(canvas, OutlineCanvas):
+                canvas.outline(6)
             canvas.drawRightString(
                 width - 28, 18, tr(language, "pdf_page", number=canvas.getPageNumber())
             )
@@ -318,7 +356,10 @@ class PdfDocuments:
         if output is not None:
             template.onPage = decorate
         document.addPageTemplates(template)
-        document.build(story, canvasmaker=Canvas if output is not None else LayoutCanvas)
+        canvas_type = (
+            LayoutCanvas if output is None else OutlineCanvas if image is not None else Canvas
+        )
+        document.build(story, canvasmaker=canvas_type)
         return int(document.page)
 
     @staticmethod
@@ -342,8 +383,7 @@ class PdfDocuments:
         size = style()["size"]
         gap = size * ROW_GAP
         items = snapshot["blocks"][0]["items"]
-        numbers = entry_labels(items)
-        for position, item in enumerate(items, 1):
+        for item in items:
             title = " ".join(title_text(item["title"], transliterate).split())
             if is_pause(item) and item.get("pause_label") == "":
                 # RU: Пустая подпись означает пустую строку, но время остаётся в итоге.
@@ -359,10 +399,7 @@ class PdfDocuments:
                     + "  "
                     + clock(item["duration_seconds"])
                 )
-            number = numbers[position - 1]
-            rows.append(
-                paragraph(title if is_pause(item) else f"{number}. {title}", size, bold=True)
-            )
+            rows.append(paragraph(title, size, bold=True))
 
         breaks: set[int] = set()
         sheets = min(len(rows), style().get("sheets", 1))

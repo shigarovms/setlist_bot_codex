@@ -255,7 +255,9 @@ tg?.expand?.();
 async function api(operation, payload = {}, method = "GET") {
   const url = new URL(`./api/${operation}`, location.href);
   const body = { session, ...payload };
-  if (method === "GET")
+  const file = body.file instanceof Blob ? body.file : null;
+  if (file) delete body.file;
+  if (method === "GET" || file)
     for (const [key, value] of Object.entries(body))
       url.searchParams.set(key, value);
   let response;
@@ -264,9 +266,9 @@ async function api(operation, payload = {}, method = "GET") {
       method,
       headers: {
         ...(tg ? { Authorization: `tma ${tg.initData}` } : {}),
-        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+        ...(method === "POST" && !file ? { "Content-Type": "application/json" } : {}),
       },
-      body: method === "POST" ? JSON.stringify(body) : undefined,
+      body: file ?? (method === "POST" ? JSON.stringify(body) : undefined),
       cache: "no-store",
     });
   } catch {
@@ -279,6 +281,9 @@ async function api(operation, payload = {}, method = "GET") {
   if (operation === "export_download" && response.ok) {
     const disposition = response.headers.get("Content-Disposition") ?? "";
     return { blob: await response.blob(), name: /filename="([^"\r\n]+)"/.exec(disposition)?.[1] ?? "setlist.pdf" };
+  }
+  if (operation === "export_preview_page" && response.ok) {
+    return { blob: await response.blob(), pages: Number(response.headers.get("X-PDF-Page-Count")) };
   }
   const data = await response.json();
   if (!response.ok) {

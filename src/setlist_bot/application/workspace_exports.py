@@ -8,7 +8,7 @@ from setlist_bot.application.exports import Exports, PdfPreviewer, PdfRenderer, 
 from setlist_bot.application.ports import Store
 from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.workspace_gigs import WorkspaceGigs
-from setlist_bot.domain.entities import ExportFile, Revision, User
+from setlist_bot.domain.entities import ExportFile, Membership, PdfBackground, Revision, User
 from setlist_bot.domain.export_settings import (
     FONTS,
     MAX_TARGET_PAGES,
@@ -49,10 +49,12 @@ class WorkspaceExports:
         )
         require(language in ("ru", "en") and audience in ("lights", "musicians", "all"), "input")
         delivery = payload.get("delivery", "download")
-        require(delivery in ("download", "telegram"), "input")
+        require(delivery in ("download", "telegram", "preview"), "input")
         require(type(version) is int and version > 0, "input")
         revision = payload.get("revision")
         require(revision is None or isinstance(revision, str), "input")
+        background = payload.get("background")
+        require(background is None or isinstance(background, str), "input")
         return {
             "action": action,
             "language": language,
@@ -60,6 +62,7 @@ class WorkspaceExports:
             "delivery": delivery,
             "version": version,
             "revision": str(UUID(revision)) if revision is not None else None,
+            "background": str(UUID(background)) if background is not None else None,
             **(
                 {"settings": validated_settings(payload["settings"])}
                 if "settings" in payload
@@ -70,13 +73,34 @@ class WorkspaceExports:
     async def options(self, group_id: UUID, concert_id: UUID) -> dict[str, Any]:
         group, _ = await self.exports.event(group_id, concert_id)
         saved = group_export(self.user.export_settings, group_id)
+        backgrounds = await self.store.pdf_backgrounds(group_id)
+        background = saved.get("background")
+        can_upload = self.invitation_id is None and await self.store.exists(
+            Membership, group_id=group_id, user_id=self.user.id, status="active", role="admin"
+        )
         return {
             "settings": workspace_settings(self.user.export_settings, group_id),
             "fonts": FONTS,
             "language": saved.get("language", group.language),
             "audience": saved.get("audience", "musicians"),
             "max_pages": MAX_TARGET_PAGES,
+            "backgrounds": [
+                {"id": str(identifier), "name": name} for identifier, name in backgrounds
+            ],
+            "background": background
+            if any(str(identifier) == background for identifier, _ in backgrounds)
+            else None,
+            "can_upload_background": can_upload,
         }
+
+    async def background(self, group_id: UUID, data: dict[str, Any]) -> UUID | None:
+        if not data.get("background"):
+            return None
+        identifier = UUID(data["background"])
+        require(
+            await self.store.exists(PdfBackground, id=identifier, group_id=group_id), "not_found"
+        )
+        return identifier
 
     async def _approved(
         self, group_id: UUID, concert_id: UUID, data: dict[str, Any]
@@ -115,6 +139,7 @@ class WorkspaceExports:
         self, group_id: UUID, concert_id: UUID, data: dict[str, Any], renderer: PdfPreviewer
     ) -> dict[str, Any]:
         snapshot, _ = await self._approved(group_id, concert_id, data)
+        await self.background(group_id, data)
         audiences = export_audiences(data["audience"])
         payload = {
             "snapshot": snapshot,
@@ -151,6 +176,7 @@ class WorkspaceExports:
             appearance=data.get(
                 "settings", workspace_settings(self.user.export_settings, group_id)
             ),
+            background=await self.background(group_id, data),
         )
         await self.store.flush()
         assert renderer is not None
@@ -162,12 +188,17 @@ class WorkspaceExports:
             renderer,
             refresh_appearance=False,
         )
-        # Delivery runs in the same savepoint. Failed sends roll back preferences too.
-        user = await self.store.get(User, self.user.id, lock=True)
-        changes = {"audience": data["audience"], "language": data["language"]}
-        if data["audience"] != "lights":
-            changes["settings"] = export.payload["settings"]
-        user.export_settings = remember_export(user.export_settings, group_id, **changes)
+        if data["delivery"] != "preview":
+            # Delivery runs in the same savepoint. Failed sends roll back preferences too.
+            user = await self.store.get(User, self.user.id, lock=True)
+            changes = {
+                "audience": data["audience"],
+                "language": data["language"],
+                "background": data.get("background"),
+            }
+            if data["audience"] != "lights":
+                changes["settings"] = export.payload["settings"]
+            user.export_settings = remember_export(user.export_settings, group_id, **changes)
         return {
             "export": str(export.id),
             "language": data["language"],
