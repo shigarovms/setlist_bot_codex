@@ -695,11 +695,12 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
       if (result.delivery === "telegram") {
         message.textContent = result.audience === "all" ? t.sentBoth : t.sent;
         const telegram = window.Telegram?.WebApp;
-        if (dialog.open && telegram?.initData && options.bot_url) {
+        if (dialog.open && telegram?.initData && options.bot_url && telegram.openTelegramLink) {
           try {
-            telegram.openTelegramLink?.(options.bot_url);
+            telegram.openTelegramLink(options.bot_url);
+            telegram.close?.();
           } catch {
-            // The delivery confirmation stays visible if the client cannot open the chat.
+            // Keep the delivery confirmation if Telegram cannot complete the handoff.
           }
         }
       } else if (result.delivery === "preview") {

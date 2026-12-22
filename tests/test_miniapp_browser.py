@@ -1159,15 +1159,25 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.js("window.nativeBack()")
                 await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
                 bot = SimpleNamespace(send_media_group=AsyncMock())
-                await browser.js("window.openedTelegramChat = undefined")
+                await browser.js("""
+                    window.pdfChatTransitions = [];
+                    const telegram = window.Telegram.WebApp;
+                    window.originalTelegramClose = telegram.close;
+                    telegram.openTelegramLink = url => window.pdfChatTransitions.push(url);
+                    telegram.close = () => window.pdfChatTransitions.push('close');
+                """)
                 await browser.click_named(".shared-tools button", "Отправить в личный чат")
-                assert await browser.js("window.openedTelegramChat === undefined")
+                assert await browser.js("window.pdfChatTransitions.length === 0")
                 await process_catalog_request(engine, bot=bot)
                 await browser.wait(
-                    "window.openedTelegramChat === 'https://t.me/botToPract696_bot' && "
+                    "window.pdfChatTransitions.length === 2 && "
                     "document.querySelector('.shared-tools')?.innerText"
                     ".includes('Файлы отправлены')"
                 )
+                assert await browser.js("window.pdfChatTransitions") == [
+                    "https://t.me/botToPract696_bot",
+                    "close",
+                ]
                 assert len(bot.send_media_group.await_args.args[1]) == 2
                 await browser.click_named(".shared-tools button", "Закрыть экспорт")
                 await browser.click_named("#workspace-content button", "Экспорт")
@@ -1199,6 +1209,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                         !!document.querySelector('.pdf-actions button:disabled')
                 """)
                 await browser.js("""
+                    window.pdfChatTransitions = [];
                     window.Telegram.WebApp.openTelegramLink = () => { throw new Error('SDK'); };
                     document.getElementById('workspace-pdf-background-enabled').click();
                     const audienceSelect = document.getElementById('workspace-pdf-audience');
@@ -1213,6 +1224,8 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     ".includes('Файл отправлен в личный чат с ботом.')"
                 )
                 bot.send_document.assert_awaited_once()
+                assert await browser.js("window.pdfChatTransitions.length === 0")
+                await browser.js("window.Telegram.WebApp.close = window.originalTelegramClose")
                 await browser.click_named(".shared-tools button", "Закрыть экспорт")
                 await browser.click_named("#workspace-content button", "Вернуть в работу")
                 await process_catalog_request(engine)
