@@ -119,7 +119,7 @@ def test_a4_cyrillic_fonts_clean_header_on_every_page_and_unchanged_payload(audi
         assert sorted((width, height)) == pytest.approx(sorted(A4), abs=0.01)
         assert (height > width) == (audience == "musicians")
         assert "ЧЕРНОВИК" not in page.extract_text()
-        assert "Страница" in page.extract_text()
+        assert ("Страница" in page.extract_text()) == (len(pdf.pages) > 1)
         font_dict = page["/Resources"]["/Font"].get_object()
         noto = [
             f.get_object()
@@ -183,7 +183,9 @@ def test_musician_background_styles_apply_to_every_printed_line(color, backing, 
             assert len(rects) > 3
             assert all(rect[2] < float(page.mediabox.width) for rect in rects)
             assert sum(rect[1] > float(page.mediabox.height) - 30 for rect in rects) == 2
-            assert sum(0 < rect[1] < 20 and rect[3] < 8 for rect in rects) == 1
+            assert sum(0 < rect[1] < 20 and rect[3] < 8 for rect in rects) == (
+                len(decorated.pages) > 1
+            )
         else:
             assert not rects
         active = (0, 0, 0)
@@ -321,6 +323,28 @@ def test_pdf_omits_approval_status_and_person_but_keeps_bot_credit(audience, lan
     for forbidden in ("Илья", "UniqueApprover", "Одобрен", "Утвержд", "APPROVED", "Approved by"):
         assert forbidden not in value
     assert "@botToPract696_bot" in value and payload["group_name"] in value
+
+
+@pytest.mark.parametrize("audience", ["musicians", "lights"])
+@pytest.mark.parametrize("multiple", [False, True])
+def test_header_can_be_hidden_and_pages_are_numbered_only_when_needed(audience, multiple):
+    payload = sample_payload()
+    payload["hide_header"] = True
+    payload["bot_username"] = "ExampleBot"
+    block = payload["snapshot"]["blocks"][0]
+    block["items"] *= 5 if multiple else 1
+    if not multiple:
+        block["items"] = block["items"][:1]
+    payload["lighting_snapshot"] = payload["snapshot"]
+    documents = PdfDocuments()
+    count = documents.preview(payload, (audience,), "ru")["page_counts"][audience]
+    pdf = reader(documents.render(payload, audience, "ru", False))
+    assert len(pdf.pages) == count
+    assert (len(pdf.pages) > 1) == multiple
+    for index, page in enumerate(pdf.pages, start=1):
+        value = page.extract_text()
+        assert payload["group_name"] not in value and "@ExampleBot" not in value
+        assert (f"Страница {index}" in value) == multiple
 
 
 @pytest.mark.parametrize("audience", ["musicians", "lights"])

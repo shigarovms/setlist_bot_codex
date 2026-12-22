@@ -1,6 +1,7 @@
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import unquote
 from uuid import UUID, uuid4
 
 from aiogram.exceptions import TelegramForbiddenError
@@ -64,7 +65,10 @@ async def test_workspace_exports_use_approved_snapshots_and_shared_settings(engi
         file = await client.get(endpoint, params=params, headers=headers(actor))
         assert file.status == 200 and file.content_type == "application/pdf"
         assert file.headers["Cache-Control"] == "no-store"
-        assert "-v2-musicians-ru.pdf" in file.headers["Content-Disposition"]
+        disposition = file.headers["Content-Disposition"]
+        assert unquote(disposition.split("filename*=UTF-8''")[1]) == (
+            "31-12-2026 Коллектив А — Новый год — для музыкантов — v2.pdf"
+        )
         original = await file.read()
         assert "Комета" in pdf_text(original)
         again = await execute(client, engine, actor, session, generate)
@@ -101,7 +105,8 @@ async def test_workspace_exports_use_approved_snapshots_and_shared_settings(engi
                 headers=headers(actor),
             )
             assert pdf.status == 200 and pdf.content_type == "application/pdf"
-            assert f"-{target}-en-latin.pdf" in pdf.headers["Content-Disposition"]
+            suffix = "for musicians" if target == "musicians" else "for lighting"
+            assert unquote(pdf.headers["Content-Disposition"]).endswith(f"— {suffix} — v2.pdf")
             contents[target] = pdf_text(await pdf.read())
         assert "Kometa" in contents["musicians"]
         assert "147" in contents["lights"] and "03:38" in contents["lights"]
@@ -145,12 +150,14 @@ async def test_workspace_can_send_one_or_two_pdfs_to_the_authenticated_private_c
             assert result["status"] == "saved" and result["delivery"] == "telegram"
     bot.send_document.assert_awaited_once()
     chat, upload = bot.send_document.await_args.args
-    assert chat == 2 and "-lights-" in upload.filename and upload.data.startswith(b"%PDF-")
+    assert chat == 2 and upload.data.startswith(b"%PDF-")
+    assert upload.filename.endswith("для световика — v2.pdf")
     bot.send_media_group.assert_awaited_once()
     chat, media = bot.send_media_group.await_args.args
     assert chat == 2 and len(media) == 2
     assert [document.type for document in media] == ["document", "document"]
-    assert "-musicians-" in media[0].media.filename and "-lights-" in media[1].media.filename
+    assert media[0].media.filename.endswith("для музыкантов — v2.pdf")
+    assert media[1].media.filename == upload.filename
     assert all(document.media.data.startswith(b"%PDF-") for document in media)
 
 
@@ -219,6 +226,7 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
             "audience": "all",
             "background": upload_id,
             "background_style": {"color": "white", "backing": False},
+            "hide_header": True,
         }
         await post(
             client,
@@ -242,6 +250,7 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
         assert (
             options["background"] is None
             and options["background_style"] == config["background_style"]
+            and not options["hide_header"]
         )
         params = {**musician, "request": preview["request"], "page": "1"}
         endpoint = "/miniapp/api/export_preview_page"
@@ -267,8 +276,10 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
         options = await get(client, 2, "export_options", **query)
         assert options["background"] == upload_id
         assert options["background_style"] == generate["background_style"]
+        assert options["hide_header"]
         recipient, uploads = bot.send_media_group.await_args.args
         assert recipient == 2
+        assert all("Коллектив А" not in pdf_text(item.media.data) for item in uploads)
         assert {
             target: pdf_page_image(item.media.data, 1)
             for target, item in zip(("musicians", "lights"), uploads, strict=True)
@@ -290,6 +301,26 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
             headers=headers(2),
         )
         assert pdf_page_image(await pdf.read(), 1) == pictures["lights"]
+
+        removal = {"background": upload_id, "confirm": True}
+        await post(client, 2, "export_background_remove", {**musician, **removal}, 403)
+        await post(client, 1, "export_background_remove", {**other, **removal}, 403)
+        await post(
+            client, 1, "export_background_remove", {**admin, **removal, "confirm": False}, 403
+        )
+        for _ in range(2):
+            assert await post(client, 1, "export_background_remove", {**admin, **removal}) == {
+                "id": upload_id
+            }
+        options = await get(client, 2, "export_options", **query)
+        assert options["background"] is None and not options["backgrounds"]
+        assert options["hide_header"]
+        rejected = await execute(client, engine, 2, musician, generate, ok=False)
+        assert rejected["error"] == "pdf_background_removed"
+        previous = await client.get(
+            endpoint, params={**params, "audience": "musicians"}, headers=headers(2)
+        )
+        assert previous.status == 200 and await previous.read() == pictures["musicians"]
 
 
 async def test_only_successful_exports_remember_appearance_for_the_current_band(engine, world):

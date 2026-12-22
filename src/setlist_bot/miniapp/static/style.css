@@ -542,6 +542,31 @@ header h1.performance-title { font-size: clamp(23px, 6vw, 28px); }
 .pdf-background-options :is(input, select) { width: 100%; min-width: 0; }
 .pdf-background-options :is(p:empty, .pdf-background-options[hidden]) { display: none; }
 .pdf-background-note { color: var(--hint); font-size: 13px; margin: 0; }
+.pdf-background-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.pdf-background-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pdf-background-remove { color: var(--danger); }
+.pdf-form .pdf-header-choice {
+  min-height: 44px;
+  margin: 0;
+  color: var(--hint);
+  font-size: 13px;
+  font-weight: 400;
+}
+.pdf-header-choice input {
+  inline-size: 16px;
+  block-size: 16px;
+  flex-basis: 16px;
+}
 .pdf-ink { min-width: 0; margin: 0; padding: 0; border: 0; }
 .pdf-ink legend { padding: 0; font-size: 14px; font-weight: 600; }
 .pdf-ink-name { margin-inline-start: 7px; color: var(--hint); font-weight: 400; }

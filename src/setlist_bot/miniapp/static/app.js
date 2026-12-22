@@ -283,7 +283,9 @@ async function api(operation, payload = {}, method = "GET") {
   }
   if (operation === "export_download" && response.ok) {
     const disposition = response.headers.get("Content-Disposition") ?? "";
-    return { blob: await response.blob(), name: /filename="([^"\r\n]+)"/.exec(disposition)?.[1] ?? "setlist.pdf" };
+    const unicode = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+    const name = unicode ? decodeURIComponent(unicode) : /filename="([^"\r\n]+)"/.exec(disposition)?.[1] ?? "setlist.pdf";
+    return { blob: await response.blob(), name };
   }
   if (operation === "export_preview_page" && response.ok) {
     return { blob: await response.blob(), pages: Number(response.headers.get("X-PDF-Page-Count")) };

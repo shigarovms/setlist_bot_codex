@@ -20,7 +20,7 @@ from urllib.request import urlopen
 
 ROOT = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_miniapp"
-SCHEMA = "35f7b910ab2c"
+SCHEMA = "91f64a3d8b27"
 READ_TABLES = (
     "users",
     "professional_roles",
@@ -73,7 +73,7 @@ def grants():
         f"GRANT INSERT,UPDATE(content,version) ON personal_drafts TO {ROLE};\n"
         f"GRANT INSERT,UPDATE(command,expires_at) ON confirmations TO {ROLE};\n"
         f"GRANT INSERT ON users TO {ROLE};\n"
-        f"GRANT INSERT ON pdf_backgrounds TO {ROLE};\n"
+        f"GRANT INSERT,UPDATE(deleted_at) ON pdf_backgrounds TO {ROLE};\n"
         f"GRANT INSERT,SELECT,UPDATE(snapshot) ON submissions TO {ROLE};\n"
         f"GRANT INSERT ON outbox TO {ROLE};\n"
         "GRANT SELECT(id,chat_id,group_id,concert_id,sent,delivered_at,discarded_at) "

@@ -179,9 +179,14 @@ class PdfDocuments:
         config = self._config(payload, audience)
         if "pages" in config:
             fit = self._fit(payload, language, transliterate, config)
-            config.update(size=fit["font_size"], sheets=fit["pages"])
+            count = fit["pages"]
+            config.update(size=fit["font_size"], sheets=count)
+        else:
+            count = self._layout(payload, audience, language, transliterate, config)
         buffer = BytesIO()
-        self._layout(payload, audience, language, transliterate, config, output=buffer)
+        self._layout(
+            payload, audience, language, transliterate, config, output=buffer, page_count=count
+        )
         return buffer.getvalue()
 
     @staticmethod
@@ -269,12 +274,13 @@ class PdfDocuments:
         config: dict[str, Any],
         *,
         output: BytesIO | None = None,
+        page_count: int = 1,
     ) -> int:
         # RU: Экспорт работает в потоках. ContextVar не даёт настройкам одного PDF попасть в другой.
         # EN: Thread-local rendering context prevents concurrent exports leaking font settings.
         token = PDF_STYLE.set(config)
         try:
-            return self._build(payload, audience, language, transliterate, output)
+            return self._build(payload, audience, language, transliterate, output, page_count)
         finally:
             PDF_STYLE.reset(token)
 
@@ -285,14 +291,16 @@ class PdfDocuments:
         language: str,
         transliterate: bool,
         output: BytesIO | None,
+        page_count: int,
     ) -> int:
         page_size = A4 if audience == "musicians" else landscape(A4)
+        show_header = not payload.get("hide_header")
         document = BaseDocTemplate(
             output if output is not None else BytesIO(),
             pagesize=page_size,
             leftMargin=28,
             rightMargin=28,
-            topMargin=65,
+            topMargin=65 if show_header else 36,
             bottomMargin=36,
             pageCompression=1,
             invariant=1,
@@ -351,52 +359,17 @@ class PdfDocuments:
             canvas.saveState()
             if image is not None:
                 canvas.drawImage(image, 0, 0, width, height, preserveAspectRatio=True)
-            info = " · ".join(
-                part
-                for part in (
-                    payload["group_name"],
-                    date_label(date.fromisoformat(payload["concert_date"]), language),
-                    payload["concert_title"],
-                    payload.get("city", ""),
-                )
-                if part
-            )
-            username = str(payload.get("bot_username", "")).lstrip("@")
-            credit = tr(
-                language, "pdf_created_with", bot="@" + username if username else "Telegram bot"
-            )
-            info_size, credit_size = 10, 7
-            credit_width = pdfmetrics.stringWidth(credit, FONT, credit_size)
-            info_width = document.width - credit_width - 12
-            baseline = height - 26
-            # Align the tops of the capitals despite the two different font sizes.
-            cap_height = cast(TTFont, pdfmetrics.getFont(FONT)).face.capHeight / 1000
-            credit_baseline = baseline + (info_size - credit_size) * cap_height
-            left = self._shorten(info, info_width, FONT, info_size)
-            page_number = tr(language, "pdf_page", number=canvas.getPageNumber())
-            if isinstance(canvas, BackgroundCanvas):
-                canvas.backing(
-                    document.leftMargin,
-                    baseline,
-                    pdfmetrics.stringWidth(left, FONT, info_size),
-                    info_size,
-                )
-                canvas.backing(
-                    width - document.rightMargin - credit_width,
-                    credit_baseline,
-                    credit_width,
-                    credit_size,
-                )
-                number_width = pdfmetrics.stringWidth(page_number, FONT, 6)
-                canvas.backing(width - 28 - number_width, 18, number_width, 6)
-            if image is not None:
                 canvas.setFillColor(ink)
-            canvas.setFont(FONT, info_size)
-            canvas.drawString(document.leftMargin, baseline, left)
-            canvas.setFont(FONT, credit_size)
-            canvas.drawRightString(width - document.rightMargin, credit_baseline, credit)
-            canvas.setFont(FONT, 6)
-            canvas.drawRightString(width - 28, 18, page_number)
+            if show_header:
+                self._draw_header(canvas, doc, payload, language)
+            if page_count > 1:
+                number = tr(language, "pdf_page", number=canvas.getPageNumber())
+                right = width - doc.rightMargin
+                if isinstance(canvas, BackgroundCanvas):
+                    number_width = pdfmetrics.stringWidth(number, FONT, 6)
+                    canvas.backing(right - number_width, 18, number_width, 6)
+                canvas.setFont(FONT, 6)
+                canvas.drawRightString(right, 18, number)
             canvas.restoreState()
 
         template = PageTemplate(id="setlist", frames=[frame], pagesize=page_size)
@@ -408,6 +381,46 @@ class PdfDocuments:
         )
         document.build(story, canvasmaker=canvas_type)
         return int(document.page)
+
+    def _draw_header(
+        self, canvas: Canvas, document: BaseDocTemplate, payload: dict[str, Any], language: str
+    ) -> None:
+        width, height = document.pagesize
+        info = " · ".join(
+            part
+            for part in (
+                payload["group_name"],
+                date_label(date.fromisoformat(payload["concert_date"]), language),
+                payload["concert_title"],
+                payload.get("city", ""),
+            )
+            if part
+        )
+        username = str(payload.get("bot_username", "")).lstrip("@")
+        credit = tr(
+            language, "pdf_created_with", bot="@" + username if username else "Telegram bot"
+        )
+        info_size, credit_size = 10, 7
+        credit_width = pdfmetrics.stringWidth(credit, FONT, credit_size)
+        info_width = document.width - credit_width - 12
+        baseline = height - 26
+        # Align the tops of the capitals despite the two different font sizes.
+        cap_height = cast(TTFont, pdfmetrics.getFont(FONT)).face.capHeight / 1000
+        credit_baseline = baseline + (info_size - credit_size) * cap_height
+        left = self._shorten(info, info_width, FONT, info_size)
+        right = width - document.rightMargin
+        if isinstance(canvas, BackgroundCanvas):
+            canvas.backing(
+                document.leftMargin,
+                baseline,
+                pdfmetrics.stringWidth(left, FONT, info_size),
+                info_size,
+            )
+            canvas.backing(right - credit_width, credit_baseline, credit_width, credit_size)
+        canvas.setFont(FONT, info_size)
+        canvas.drawString(document.leftMargin, baseline, left)
+        canvas.setFont(FONT, credit_size)
+        canvas.drawRightString(right, credit_baseline, credit)
 
     @staticmethod
     def _shorten(text: str, width: float, font: str, size: int) -> str:

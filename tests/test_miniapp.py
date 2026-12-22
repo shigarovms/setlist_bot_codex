@@ -27,6 +27,7 @@ from setlist_bot.domain.entities import (
     GigInvitation,
     Group,
     Membership,
+    PdfBackground,
     PersonalDraft,
     PersonalInvitation,
     Revision,
@@ -249,6 +250,8 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
     identifier, initial = await session(engine, world)
     async with PostgresUnitOfWork(engine) as uow:
         uow.store.add(DeploymentIdentity(bot_id=1110437563, environment="sandbox"))
+        background = PdfBackground(group_id=world.group.id, name="Афиша", content=b"test")
+        uow.store.add(background)
         await Team(uow.store, world.admin).invite(world.group.id, world.stranger.id, ["Световик"])
         link = PersonalInvitation(
             group_id=world.group.id,
@@ -547,6 +550,18 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
             assert support.status == 200 and (await support.json())["status"] == "pending"
             band_trash = await client.get("/miniapp/api/band_trash", headers=headers)
             assert band_trash.status == 200 and not (await band_trash.json())["bands"]
+            shared = await client.post(
+                "/miniapp/api/open_shared",
+                json={**band, "performance": str(world.concert.id)},
+                headers=headers,
+            )
+            assert shared.status == 200, await shared.text()
+            removed = await client.post(
+                "/miniapp/api/export_background_remove",
+                json={**(await shared.json()), "background": str(background.id), "confirm": True},
+                headers=headers,
+            )
+            assert removed.status == 200, await removed.text()
             team = await client.get("/miniapp/api/team", params=band, headers=headers)
             assert team.status == 200 and (await team.json())["admin"]
             template_card = await client.get(
@@ -638,6 +653,8 @@ async def test_http_origin_identity_conflict_headers_and_real_restricted_databas
                 "UPDATE catalog_proposals SET status='approved'",
                 "UPDATE music_searches SET status='cancelled'",
                 "UPDATE export_files SET filename='forbidden.pdf'",
+                "UPDATE pdf_backgrounds SET name='forbidden'",
+                "DELETE FROM pdf_backgrounds",
                 "UPDATE memberships SET role='admin'",
                 "UPDATE staff_contacts SET permanent=true",
                 "UPDATE staff_roles SET name='forbidden'",

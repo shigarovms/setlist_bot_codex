@@ -268,6 +268,7 @@ class PdfBackground(Entity):
     group_id: UUID
     name: str
     content: bytes
+    deleted_at: datetime | None = None
 
 
 @dataclass(kw_only=True)

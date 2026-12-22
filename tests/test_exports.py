@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 
 from setlist_bot.application.catalog import Catalog
-from setlist_bot.application.exports import LAYOUT_VERSION, Exports
+from setlist_bot.application.exports import LAYOUT_VERSION, Exports, export_filename
 from setlist_bot.application.setlists import Setlists
 from setlist_bot.domain.entities import ExportFile
 from setlist_bot.domain.rules import AppError
@@ -108,14 +108,37 @@ async def test_pdf_language_controls_transliteration_and_normalizes_old_buttons(
         renderer = Renderer()
         english = await exports.files(source.id, "all", "en", False, renderer)
         assert renderer.modes == [("en", True), ("en", True)]
-        assert all("-en-latin.pdf" in name for name, _ in english)
+        assert [name for name, _ in english] == [
+            "31-12-2026 Коллектив А — Новый год — for musicians — v2.pdf",
+            "31-12-2026 Коллектив А — Новый год — for lighting — v2.pdf",
+        ]
         # The old explicit flag resolves to the same cache entry for each language.
         assert await exports.files(source.id, "all", "en", True, renderer) == english
         russian = await exports.files(source.id, "all", "ru", True, renderer)
         assert renderer.modes[-2:] == [("ru", False), ("ru", False)]
-        assert all("-latin" not in name for name, _ in russian)
+        assert [name for name, _ in russian] == [
+            "31-12-2026 Коллектив А — Новый год — для музыкантов — v2.pdf",
+            "31-12-2026 Коллектив А — Новый год — для световика — v2.pdf",
+        ]
         assert await exports.files(source.id, "all", "ru", False, renderer) == russian
         assert len(renderer.payloads) == 4
+
+
+def test_export_filename_omits_empty_title_and_sanitizes_path_characters():
+    payload = {
+        "group_name": 'Север/Юг "\u0000.."',
+        "concert_title": "",
+        "concert_date": "2026-07-24",
+        "version": 4,
+    }
+    assert export_filename(payload, "musicians", "ru") == (
+        "24-07-2026 Север Юг — для музыкантов — v4.pdf"
+    )
+    long = export_filename(
+        {**payload, "group_name": "А" * 130, "concert_title": "B" * 120}, "lights", "ru"
+    )
+    assert len(long) <= 180 and len(long.encode()) <= 255
+    assert long.startswith("24-07-2026 А") and long.endswith("для световика — v4.pdf")
 
 
 async def test_export_menu_has_only_language_toggle(engine, world):

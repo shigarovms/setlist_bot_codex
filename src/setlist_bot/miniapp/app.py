@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 from uuid import UUID
 
 from aiohttp import web
@@ -734,12 +734,21 @@ async def api(request: web.Request) -> web.Response:
                     browser=actor is None,
                     signed_username=signed_username,
                 )
-            elif background_upload:
+            elif background_upload or (
+                request.method == "POST" and operation == "export_background_remove"
+            ):
                 target = await MiniCatalog(service).target(identifier)
                 require(target.shared and target.concert is not None, "forbidden")
                 assert target.group_id is not None
                 await service.groups.access(target.group_id, admin=True)
-                if operation == "export_background_inspect":
+                if operation == "export_background_remove":
+                    require(payload.get("confirm") is True, "input")
+                    background = await uow.store.get(PdfBackground, UUID(payload["background"]))
+                    require(background.group_id == target.group_id, "not_found")
+                    if background.deleted_at is None:
+                        background.deleted_at = now()
+                    result = {"id": str(background.id)}
+                elif operation == "export_background_inspect":
                     result = {"pages": await asyncio.to_thread(background_pages, upload_bytes)}
                 else:
                     name = text_field(payload, "name", 80)
@@ -751,6 +760,7 @@ async def api(request: web.Request) -> web.Response:
                             background.group_id == target.group_id and background.name == name,
                             "conflict",
                         )
+                        require(background.deleted_at is None, "pdf_background_removed")
                     else:
                         content = await asyncio.to_thread(
                             background_image, upload_bytes, int(payload["page"])
@@ -808,7 +818,10 @@ async def api(request: web.Request) -> web.Response:
                 return web.Response(
                     body=file.content,
                     content_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{file.filename}"'},
+                    headers={
+                        "Content-Disposition": 'attachment; filename="setlist.pdf"; '
+                        f"filename*=UTF-8''{quote(file.filename, safe='')}"
+                    },
                 )
             elif request.method == "GET" and operation == "catalog_status":
                 result = await MiniCatalog(service).status(

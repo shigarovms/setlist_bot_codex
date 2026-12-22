@@ -463,6 +463,7 @@ table(
     col("group_id", Uuid, ForeignKey("groups.id", ondelete="CASCADE"), index=True),
     col("name", String(80)),
     col("content", LargeBinary),
+    col("deleted_at", DateTime(timezone=True), nullable=True),
 )
 table(
     e.ExportSnapshot,
@@ -839,7 +840,7 @@ class PostgresStore:
         backgrounds = metadata.tables["pdf_backgrounds"]
         rows = await self.session.execute(
             select(backgrounds.c.id, backgrounds.c.name)
-            .where(backgrounds.c.group_id == group_id)
+            .where(backgrounds.c.group_id == group_id, backgrounds.c.deleted_at.is_(None))
             .order_by(backgrounds.c.name, backgrounds.c.id)
         )
         return [(cast(UUID, identifier), cast(str, name)) for identifier, name in rows]

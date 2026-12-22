@@ -20,6 +20,9 @@ const words = withBotLabels("workspace-export", {
     retry: "Проверить результат",
     preview: "Предпросмотр", back: "Назад",
     background: "Фон страницы", savedBackground: "Сохранённый фон", chooseBackground: "Выберите фон",
+    hideHeader: "Убрать шапку", removeBackground: "Удалить фон",
+    confirmRemoveBackground: name => `Фон «${name}» исчезнет из списка коллектива.`,
+    remove: "Удалить", cancel: "Отмена", backgroundRemoved: "Фон удалён.",
     backgroundScope: "Только для музыкантов", textColor: "Цвет текста",
     backgroundColors: { black: "Чёрный", white: "Белый", navy: "Тёмно-синий", burgundy: "Бордовый", gold: "Золотистый" },
     textBacking: "Белая подложка под текстом", whiteText: "Для белого текста подложка отключена.",
@@ -55,6 +58,9 @@ const words = withBotLabels("workspace-export", {
     retry: "Check result",
     preview: "Preview", back: "Back",
     background: "Page background", savedBackground: "Saved background", chooseBackground: "Choose a background",
+    hideHeader: "Hide header", removeBackground: "Remove background",
+    confirmRemoveBackground: name => `“${name}” will be removed from the band’s list.`,
+    remove: "Remove", cancel: "Cancel", backgroundRemoved: "Background removed.",
     backgroundScope: "Musician PDF only", textColor: "Text color",
     backgroundColors: { black: "Black", white: "White", navy: "Navy", burgundy: "Burgundy", gold: "Gold" },
     textBacking: "White backing behind text", whiteText: "White text is printed without backing.",
@@ -317,6 +323,19 @@ function backgroundField(options, t, request, changed, audience) {
   if (options.can_upload_background) {
     const upload = el("button", t.uploadBackground, { type: "button", "aria-expanded": "false",
       "aria-controls": "workspace-pdf-new-background" });
+    const remove = el("button", t.removeBackground, { type: "button", class: "pdf-background-remove",
+      "aria-controls": "workspace-pdf-remove-background", "aria-expanded": "false" });
+    const actions = el("div", "", { class: "pdf-background-actions" });
+    actions.append(upload, remove);
+    const confirm = el("div", "", { class: "pdf-background-confirm", id: "workspace-pdf-remove-background",
+      role: "group", "aria-label": t.removeBackground, hidden: "" });
+    const description = el("p", "", { class: "pdf-background-note" });
+    const confirmActions = el("div", "", { class: "pdf-background-actions" });
+    const cancel = el("button", t.cancel, { type: "button" });
+    const accept = el("button", t.remove, { type: "button", class: "pdf-background-remove" });
+    const removalStatus = el("p", "", { class: "pdf-background-note", role: "status" });
+    confirmActions.append(cancel, accept);
+    confirm.append(description, confirmActions);
     const panel = el("div", "", { class: "pdf-background-options", id: "workspace-pdf-new-background", hidden: "" });
     const file = el("input", "", { type: "file", id: "workspace-pdf-background-file",
       accept: "image/png,image/jpeg,application/pdf,.png,.jpg,.jpeg,.pdf" });
@@ -327,25 +346,74 @@ function backgroundField(options, t, request, changed, audience) {
     const status = el("p", "", { role: "status" });
     const help = el("details", "");
     help.append(el("summary", t.scanHelp), el("p", t.scanSteps));
-    let activeFile = null, saving = false, attempt = null, selection = 0;
+    let activeFile = null, saving = false, attempt = null, selection = 0, removing = false;
     pageRow.append(el("label", t.pdfPage, { for: page.id }), page);
     panel.append(el("label", t.backgroundFile, { for: file.id }), file, help, pageRow,
       el("label", t.backgroundName, { for: name.id }), name, save, status);
-    choices.append(upload, panel);
+    choices.append(actions, confirm, removalStatus, panel);
+    function closeRemove() {
+      confirm.hidden = true;
+      remove.setAttribute("aria-expanded", "false");
+    }
+    function updateActions() {
+      saved.disabled = upload.disabled = saving || removing;
+      remove.disabled = !saved.value || saving || removing;
+      save.disabled = !activeFile || !name.value.trim() || saving || removing;
+    }
+    saved.addEventListener("change", () => {
+      closeRemove();
+      removalStatus.textContent = "";
+      updateActions();
+    });
+    remove.addEventListener("click", () => {
+      const selected = saved.selectedOptions[0];
+      if (!selected?.value) return;
+      removalStatus.textContent = "";
+      description.textContent = t.confirmRemoveBackground(selected.textContent);
+      confirm.hidden = false;
+      remove.setAttribute("aria-expanded", "true");
+      cancel.focus();
+    });
+    cancel.addEventListener("click", () => {
+      closeRemove();
+      remove.focus();
+    });
+    accept.addEventListener("click", async () => {
+      const selected = saved.selectedOptions[0];
+      if (!selected?.value || saving || removing) return;
+      removing = cancel.disabled = accept.disabled = true;
+      removalStatus.textContent = t.waiting;
+      updateActions();
+      try {
+        await request("export_background_remove", { background: selected.value, confirm: true }, "POST");
+        selected.remove();
+        saved.value = "";
+        closeRemove();
+        removalStatus.textContent = t.backgroundRemoved;
+        changed();
+      } catch (error) {
+        removalStatus.textContent = error.message || t.backgroundFailed;
+      } finally {
+        removing = cancel.disabled = accept.disabled = false;
+        updateActions();
+        if (enabled.checked && confirm.hidden) saved.focus();
+      }
+    });
     upload.addEventListener("click", () => {
+      closeRemove();
       panel.hidden = !panel.hidden;
       upload.setAttribute("aria-expanded", String(!panel.hidden));
       if (!panel.hidden) file.focus();
     });
-    const updateSave = () => { save.disabled = !activeFile || !name.value.trim() || saving; };
-    name.addEventListener("input", updateSave);
+    updateActions();
+    name.addEventListener("input", updateActions);
     file.addEventListener("change", async () => {
       const current = ++selection;
       const selected = file.files[0];
       activeFile = attempt = null;
       pageRow.hidden = true;
       status.textContent = "";
-      updateSave();
+      updateActions();
       if (!selected) return;
       status.textContent = t.readingBackground;
       try {
@@ -359,12 +427,12 @@ function backgroundField(options, t, request, changed, audience) {
         status.textContent = "";
       } catch (error) {
         if (selection === current) status.textContent = error.message || t.backgroundFailed;
-      } finally { updateSave(); }
+      } finally { updateActions(); }
     });
     save.addEventListener("click", async () => {
-      if (!activeFile || saving || !name.value.trim()) return;
+      if (!activeFile || saving || removing || !name.value.trim()) return;
       saving = file.disabled = name.disabled = page.disabled = true;
-      updateSave();
+      updateActions();
       const title = name.value.trim(), selectedPage = page.value;
       status.textContent = t.savingBackground;
       try {
@@ -377,13 +445,15 @@ function backgroundField(options, t, request, changed, audience) {
         activeFile = attempt = null;
         panel.hidden = true;
         upload.setAttribute("aria-expanded", "false");
-        if (enabled.checked) saved.focus();
+        closeRemove();
+        removalStatus.textContent = "";
         changed();
       } catch (error) {
         status.textContent = error.message || t.backgroundFailed;
       } finally {
         saving = file.disabled = name.disabled = page.disabled = false;
-        updateSave();
+        updateActions();
+        if (enabled.checked && panel.hidden) saved.focus();
       }
     });
   }
@@ -410,6 +480,11 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   fields.append(appearance);
   const pdfLanguage = select(fields, "workspace-pdf-language", t.language,
     [["ru", "Русский"], ["en", "English"]], options.language);
+  const hideHeader = el("input", "", { type: "checkbox", id: "workspace-pdf-hide-header" });
+  hideHeader.checked = options.hide_header === true;
+  const headerRow = el("label", "", { class: "pdf-header-choice", for: hideHeader.id });
+  headerRow.append(hideHeader, el("span", t.hideHeader));
+  fields.append(headerRow);
   const background = backgroundField(options, t, request, selectionChanged, audience);
   const { read: readAppearance, showPages } = pdfAppearanceFields(
     appearance, options, language, "workspace-pdf", background.root,
@@ -421,7 +496,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     const settings = lightsOnly ? options.settings : readAppearance();
     return settings && (lightsOnly || background.ready()) && {
       audience: audience.value, language: pdfLanguage.value, version, revision,
-      settings, ...(lightsOnly ? {} : background.read()),
+      settings, hide_header: hideHeader.checked, ...(lightsOnly ? {} : background.read()),
     };
   }
   const methods = [["telegram", t.send], ["preview", t.preview]];
@@ -474,7 +549,8 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     message.textContent = "";
     schedulePreview();
   }
-  for (const node of [pdfLanguage, audience]) node.addEventListener("change", selectionChanged);
+  for (const node of [pdfLanguage, audience, hideHeader])
+    node.addEventListener("change", selectionChanged);
   appearance.addEventListener("change", event => {
     if (!background.root?.contains(event.target)) selectionChanged();
   });
@@ -526,7 +602,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     const stage = el("div", "", { class: "pdf-viewer-stage" });
     const image = el("img", "", { alt: t.preview, hidden: "" });
     const status = el("p", "", { role: "status" });
-    const pager = el("div", "", { class: "pdf-viewer-pager" });
+    const pager = el("div", "", { class: "pdf-viewer-pager", hidden: "" });
     const previous = el("button", "←", { type: "button", "aria-label": t.previousPage, disabled: "" });
     const position = el("span", "", { "aria-live": "polite" });
     const next = el("button", "→", { type: "button", "aria-label": t.nextPage, disabled: "" });
@@ -579,6 +655,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
         image.src = imageUrl;
         image.hidden = false;
         status.textContent = "";
+        pager.hidden = file.pages <= 1;
         position.textContent = t.pageOf(page, file.pages);
         previous.disabled = page <= 1;
         next.disabled = page >= file.pages;

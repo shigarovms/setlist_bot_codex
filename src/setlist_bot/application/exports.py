@@ -1,11 +1,9 @@
 import asyncio
 import re
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Literal, Protocol
 from uuid import UUID
-
-from unidecode import unidecode
 
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
@@ -23,11 +21,36 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
-from setlist_bot.domain.export_settings import BackgroundStyle, settings, workspace_settings
+from setlist_bot.domain.export_settings import (
+    BackgroundStyle,
+    group_export,
+    settings,
+    workspace_settings,
+)
 from setlist_bot.domain.rules import flat_content, is_pause, require
 
 Audience = Literal["musicians", "lights"]
-LAYOUT_VERSION = 10
+LAYOUT_VERSION = 11
+FILENAME_AUDIENCE = {
+    "ru": {"musicians": "для музыкантов", "lights": "для световика"},
+    "en": {"musicians": "for musicians", "lights": "for lighting"},
+}
+
+
+def export_filename(payload: dict[str, Any], audience: Audience, language: str) -> str:
+    def safe_part(value: str) -> str:
+        clean = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', " ", value).split())
+        return clean[:64].encode()[:84].decode("utf-8", errors="ignore").strip(" .")
+
+    band = safe_part(payload["group_name"]) or ("Коллектив" if language == "ru" else "Band")
+    title = safe_part(payload["concert_title"])
+    day = date.fromisoformat(payload["concert_date"]).strftime("%d-%m-%Y")
+    details = " — ".join(
+        part
+        for part in (title, FILENAME_AUDIENCE[language][audience], f"v{payload['version']}")
+        if part
+    )
+    return f"{day} {band} — {details}.pdf"
 
 
 def export_audiences(audience: str) -> tuple[Audience, ...]:
@@ -62,6 +85,9 @@ class Exports:
         self.store, self.user, self.chat_id = store, user, chat_id
         self.bot_username = bot_username
         self.invitation_id = invitation_id
+
+    def hide_header(self, group_id: UUID) -> bool:
+        return group_export(self.user.export_settings, group_id).get("hide_header") is True
 
     async def event(self, group_id: UUID, concert_id: UUID) -> tuple[Group, Concert]:
         if self.invitation_id is not None:
@@ -112,6 +138,7 @@ class Exports:
         appearance: dict[str, Any] | None = None,
         background: UUID | None = None,
         background_style: BackgroundStyle | None = None,
+        hide_header: bool | None = None,
     ) -> ExportSnapshot:
         require(approved, "export_approved_only")
         require(self.invitation_id is None or private, "forbidden")
@@ -136,6 +163,7 @@ class Exports:
                 if appearance is None
                 else settings(appearance),
                 "layout_version": LAYOUT_VERSION,
+                "hide_header": self.hide_header(group_id) if hide_header is None else hide_header,
                 "bot_username": self.bot_username,
                 "concert_title": concert.title,
                 "version": version,
@@ -179,11 +207,13 @@ class Exports:
         Reuse an equivalent snapshot when possible; never mutate printed PDF bytes.
         """
         config = workspace_settings(self.user.export_settings, source.group_id)
+        hide_header = self.hide_header(source.group_id)
         lighting = await self.lighting_snapshot(source.group_id, source.payload["snapshot"])
         current_concert = await self.store.get(Concert, source.concert_id)
         if (
             source.payload.get("settings") == config
             and source.payload.get("layout_version") == LAYOUT_VERSION
+            and source.payload.get("hide_header") == hide_header
             and source.payload.get("bot_username") == self.bot_username
             and source.payload.get("lighting_snapshot") == lighting
             and source.payload.get("concert_date") == current_concert.date.isoformat()
@@ -197,6 +227,7 @@ class Exports:
             **deepcopy(source.payload),
             "settings": config,
             "layout_version": LAYOUT_VERSION,
+            "hide_header": hide_header,
             "bot_username": self.bot_username,
             "lighting_snapshot": lighting,
             "concert_date": current_concert.date.isoformat(),
@@ -290,17 +321,7 @@ class Exports:
             content = await asyncio.to_thread(
                 renderer.render, payload, target, language, transliterate
             )
-            group_name = (
-                re.sub(r"[^a-z0-9]+", "-", unidecode(export.payload["group_name"]).lower()).strip(
-                    "-"
-                )[:40]
-                or "setlist"
-            )
-            name = (
-                f"{group_name}-{export.payload['concert_date']}-v{export.payload['version']}-"
-                f"{target}-{language}{'-latin' if transliterate else ''}"
-                f"{'-draft' if not export.payload['approved'] else ''}.pdf"
-            )
+            name = export_filename(export.payload, target, language)
             self.store.add(
                 ExportFile(
                     export_id=export.id,

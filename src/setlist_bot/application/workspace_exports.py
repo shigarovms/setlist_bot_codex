@@ -20,7 +20,7 @@ from setlist_bot.domain.export_settings import (
     validated_settings,
     workspace_settings,
 )
-from setlist_bot.domain.rules import require
+from setlist_bot.domain.rules import AppError, require
 
 
 class WorkspaceExports:
@@ -57,6 +57,7 @@ class WorkspaceExports:
         require(revision is None or isinstance(revision, str), "input")
         background = payload.get("background") if audience != "lights" else None
         require(background is None or isinstance(background, str), "input")
+        require("hide_header" not in payload or type(payload["hide_header"]) is bool, "input")
         return {
             "action": action,
             "language": language,
@@ -65,6 +66,7 @@ class WorkspaceExports:
             "version": version,
             "revision": str(UUID(revision)) if revision is not None else None,
             "background": str(UUID(background)) if background is not None else None,
+            **({"hide_header": payload["hide_header"]} if "hide_header" in payload else {}),
             **(
                 {"background_style": background_style(payload.get("background_style"))}
                 if background is not None
@@ -96,6 +98,7 @@ class WorkspaceExports:
             ],
             "background_colors": BACKGROUND_COLORS,
             "background_style": background_style(saved.get("background_style")),
+            "hide_header": self.exports.hide_header(group_id),
             "background": background
             if any(str(identifier) == background for identifier, _ in backgrounds)
             else None,
@@ -106,9 +109,14 @@ class WorkspaceExports:
         if data["audience"] == "lights" or not data.get("background"):
             return None
         identifier = UUID(data["background"])
-        require(
-            await self.store.exists(PdfBackground, id=identifier, group_id=group_id), "not_found"
-        )
+        if not await self.store.exists(
+            PdfBackground, id=identifier, group_id=group_id, deleted_at=None
+        ):
+            require(
+                not await self.store.exists(PdfBackground, id=identifier, group_id=group_id),
+                "pdf_background_removed",
+            )
+            raise AppError("not_found")
         return identifier
 
     async def _approved(
@@ -152,6 +160,7 @@ class WorkspaceExports:
         audiences = export_audiences(data["audience"])
         payload = {
             "snapshot": snapshot,
+            "hide_header": data.get("hide_header", self.exports.hide_header(group_id)),
             "settings": data.get(
                 "settings", workspace_settings(self.user.export_settings, group_id)
             ),
@@ -189,6 +198,7 @@ class WorkspaceExports:
             ),
             background=background,
             background_style=style,
+            hide_header=data.get("hide_header"),
         )
         await self.store.flush()
         assert renderer is not None
@@ -206,6 +216,7 @@ class WorkspaceExports:
             changes = {
                 "audience": data["audience"],
                 "language": data["language"],
+                "hide_header": export.payload["hide_header"],
             }
             if data["audience"] != "lights":
                 changes["settings"] = export.payload["settings"]

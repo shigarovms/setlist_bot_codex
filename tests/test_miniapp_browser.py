@@ -1082,7 +1082,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
 
                 await select_background(corrupt_path)
                 await browser.wait(
-                    "document.querySelector('.pdf-background [role=status]')"
+                    "document.querySelector('#workspace-pdf-new-background [role=status]')"
                     ".textContent.includes('Файл не читается')"
                 )
                 await select_background(large_png)
@@ -1121,6 +1121,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.js("document.querySelector('.pdf-palette [value=gold]').click()")
                 assert await browser.js("document.getElementById('workspace-pdf-backing').checked")
                 await browser.js("document.getElementById('workspace-pdf-backing').click()")
+                await browser.js("document.getElementById('workspace-pdf-hide-header').click()")
                 await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)
                 await browser.wait("document.querySelector('.pdf-viewer img')?.naturalWidth > 0")
@@ -1153,6 +1154,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "(() => { const page = document.querySelector('.pdf-viewer img');"
                     " return page?.naturalWidth > page?.naturalHeight; })()"
                 )
+                assert await browser.js("document.querySelector('.pdf-viewer-pager').hidden")
                 await browser.js("window.nativeBack()")
                 await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
                 bot = SimpleNamespace(send_media_group=AsyncMock())
@@ -1169,7 +1171,27 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 )
                 assert await browser.js("""
                     document.querySelector('.pdf-palette [aria-pressed=true]').value === 'gold' &&
-                        !document.getElementById('workspace-pdf-backing').checked
+                        !document.getElementById('workspace-pdf-backing').checked &&
+                        document.getElementById('workspace-pdf-hide-header').checked
+                """)
+                await browser.click_named(".pdf-background-actions button", "Удалить фон")
+                await browser.click_named(".pdf-background-confirm button", "Отмена")
+                assert await browser.js("""
+                    document.querySelector('.pdf-background-confirm').hidden &&
+                    document.querySelector('#workspace-pdf-background option:checked')
+                        .textContent === 'Фон'
+                """)
+                await browser.click_named(".pdf-background-actions button", "Удалить фон")
+                await browser.click_named(".pdf-background-confirm button", "Удалить")
+                await browser.wait("""
+                    document.getElementById('workspace-pdf-background').value === '' &&
+                    document.querySelector('.pdf-background [role=status]').textContent
+                        === 'Фон удалён.'
+                """)
+                assert await browser.js("""
+                    [...document.querySelectorAll('#workspace-pdf-background option')]
+                        .map(option => option.textContent).includes('Большой фон') &&
+                        !!document.querySelector('.pdf-actions button:disabled')
                 """)
                 await browser.click_named(".shared-tools button", "Закрыть")
                 await browser.click_named("#workspace-content button", "Вернуть в работу")
