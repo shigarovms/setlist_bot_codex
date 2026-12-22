@@ -197,7 +197,8 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
         invalid = await client.post(
             endpoint, params={**payload, "page": "3"}, data=source.getvalue(), headers=headers(1)
         )
-        assert invalid.status == 403
+        assert invalid.status == 400
+        assert (await invalid.json())["error"] == "pdf_background_page"
         for _ in range(2):
             saved = await client.post(
                 endpoint, params=payload, data=source.getvalue(), headers=headers(1)

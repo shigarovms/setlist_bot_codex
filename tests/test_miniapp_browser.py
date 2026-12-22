@@ -1050,7 +1050,13 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.getElementById('workspace-pdf-background-enabled').click()"
                 )
                 await browser.click_named(".pdf-background button", "Загрузить новый фон")
+                from PIL import Image
+
                 background_path = tmp_path / "Фон.pdf"
+                corrupt_path = tmp_path / "Повреждён.png"
+                corrupt_path.write_bytes(b"\x89PNG\r\n\x1a\ncorrupted")
+                large_png = tmp_path / "Большой фон.png"
+                Image.new("RGB", (5000, 7000), "black").save(large_png)
                 from reportlab.pdfgen.canvas import Canvas
 
                 document = Canvas(str(background_path))
@@ -1067,13 +1073,30 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                         "selector": "#workspace-pdf-background-file",
                     },
                 )
-                await browser.call(
-                    "DOM.setFileInputFiles",
-                    {
-                        "nodeId": result["nodeId"],
-                        "files": [str(background_path)],
-                    },
+
+                async def select_background(path):
+                    await browser.call(
+                        "DOM.setFileInputFiles",
+                        {"nodeId": result["nodeId"], "files": [str(path)]},
+                    )
+
+                await select_background(corrupt_path)
+                await browser.wait(
+                    "document.querySelector('.pdf-background [role=status]')"
+                    ".textContent.includes('Файл не читается')"
                 )
+                await select_background(large_png)
+                await browser.wait(
+                    "document.querySelector('#workspace-pdf-background-name')"
+                    "?.value === 'Большой фон'"
+                )
+                await browser.click_named(".pdf-background button", "Сохранить для коллектива")
+                await browser.wait(
+                    "document.querySelector('#workspace-pdf-background option:checked')"
+                    "?.textContent === 'Большой фон'"
+                )
+                await browser.click_named(".pdf-background button", "Загрузить новый фон")
+                await select_background(background_path)
                 await browser.wait(
                     "document.querySelectorAll('#workspace-pdf-background-page option')"
                     ".length === 2"
@@ -1083,7 +1106,8 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 )
                 await browser.click_named(".pdf-background button", "Сохранить для коллектива")
                 await browser.wait(
-                    "document.getElementById('workspace-pdf-background')?.value !== ''"
+                    "document.querySelector('#workspace-pdf-background option:checked')"
+                    "?.textContent === 'Фон'"
                 )
                 await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)

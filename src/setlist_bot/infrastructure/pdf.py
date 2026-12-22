@@ -14,7 +14,6 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.pdfgen.textobject import PDFTextObject
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -61,26 +60,36 @@ class LayoutCanvas(Canvas):
         pass
 
 
-class OutlineCanvas(Canvas):
-    """Keep vector text searchable and give it a light contour over a printed background."""
-
-    def outline(self, size: float) -> None:
-        self.setStrokeColor(colors.white)
-        self.setLineJoin(1)
-        self.setLineWidth(max(0.25, size * 0.053))
-
-    def beginText(
-        self, x: float = 0, y: float = 0, direction: Literal["LTR", "RTL"] | None = None
-    ) -> PDFTextObject:
-        text = super().beginText(x, y, direction=direction)
-        text.setTextRenderMode(2)
-        return text
+class BackgroundCanvas(Canvas):
+    def backing(self, x: float, baseline: float, width: float, size: float) -> None:
+        padding = max(1.0, size * 0.07)
+        self.saveState()
+        self.setFillColor(colors.white)
+        self.rect(
+            x - padding,
+            baseline - size * 0.26,
+            width + 2 * padding,
+            size * 1.15,
+            fill=1,
+            stroke=0,
+        )
+        self.restoreState()
 
 
 class PrintParagraph(Paragraph):
+    blPara: Any
+
     def draw(self) -> None:
-        if isinstance(self.canv, OutlineCanvas):
-            self.canv.outline(self.style.fontSize)
+        if isinstance(self.canv, BackgroundCanvas):
+            # ReportLab has already wrapped the text and measured the unused width of each line.
+            size = self.style.fontSize
+            for index, line in enumerate(self.blPara.lines):
+                unused = line[0] if self.blPara.kind == 0 else line.extraSpace
+                width = self.width - unused
+                if width > 0:
+                    x = unused / 2 if self.style.alignment == 1 else 0
+                    baseline = self.height - size - index * self.style.leading
+                    self.canv.backing(x, baseline, width, size)
         super().draw()
 
 
@@ -124,11 +133,21 @@ def title_text(title: str, transliterate: bool) -> str:
 
 def paragraph(text: str, size: int = 14, *, bold: bool = False) -> Paragraph:
     clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+    typeface = style()["font"]
+    font = f"Setlist-{typeface}-{'Bold' if bold else 'Regular'}"
+    if typeface == "helvetica":
+        try:
+            clean.encode("cp1252")
+        except UnicodeEncodeError:
+            # The standard PDF Helvetica font does not include Cyrillic.
+            font = "Setlist-liberation-Bold"
+        else:
+            font = "Helvetica-Bold"
     return PrintParagraph(
         escape(clean).replace("\n", "<br/>"),
         ParagraphStyle(
             "text",
-            fontName=f"Setlist-{style()['font']}-{'Bold' if bold else 'Regular'}",
+            fontName=font,
             alignment=1 if style()["align"] == "center" else 0,
             fontSize=size,
             leading=size * 1.2,
@@ -334,22 +353,29 @@ class PdfDocuments:
             # Align the tops of the capitals despite the two different font sizes.
             cap_height = cast(TTFont, pdfmetrics.getFont(FONT)).face.capHeight / 1000
             credit_baseline = baseline + (info_size - credit_size) * cap_height
+            left = self._shorten(info, info_width, FONT, info_size)
+            page_number = tr(language, "pdf_page", number=canvas.getPageNumber())
+            if isinstance(canvas, BackgroundCanvas):
+                canvas.backing(
+                    document.leftMargin,
+                    baseline,
+                    pdfmetrics.stringWidth(left, FONT, info_size),
+                    info_size,
+                )
+                canvas.backing(
+                    width - document.rightMargin - credit_width,
+                    credit_baseline,
+                    credit_width,
+                    credit_size,
+                )
+                number_width = pdfmetrics.stringWidth(page_number, FONT, 6)
+                canvas.backing(width - 28 - number_width, 18, number_width, 6)
             canvas.setFont(FONT, info_size)
-            if isinstance(canvas, OutlineCanvas):
-                canvas.outline(info_size)
-            canvas.drawString(
-                document.leftMargin, baseline, self._shorten(info, info_width, FONT, info_size)
-            )
+            canvas.drawString(document.leftMargin, baseline, left)
             canvas.setFont(FONT, credit_size)
-            if isinstance(canvas, OutlineCanvas):
-                canvas.outline(credit_size)
             canvas.drawRightString(width - document.rightMargin, credit_baseline, credit)
             canvas.setFont(FONT, 6)
-            if isinstance(canvas, OutlineCanvas):
-                canvas.outline(6)
-            canvas.drawRightString(
-                width - 28, 18, tr(language, "pdf_page", number=canvas.getPageNumber())
-            )
+            canvas.drawRightString(width - 28, 18, page_number)
             canvas.restoreState()
 
         template = PageTemplate(id="setlist", frames=[frame], pagesize=page_size)
@@ -357,7 +383,7 @@ class PdfDocuments:
             template.onPage = decorate
         document.addPageTemplates(template)
         canvas_type = (
-            LayoutCanvas if output is None else OutlineCanvas if image is not None else Canvas
+            LayoutCanvas if output is None else BackgroundCanvas if image is not None else Canvas
         )
         document.build(story, canvasmaker=canvas_type)
         return int(document.page)

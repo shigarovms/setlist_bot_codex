@@ -4,14 +4,19 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from reportlab.lib.pagesizes import A4
 
 from setlist_bot.domain.export_settings import workspace_settings
 from setlist_bot.domain.importing import parse_import
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.pdf import STAGE_SIZE, PdfDocuments
-from setlist_bot.infrastructure.pdf_pages import background_image, background_pages
+from setlist_bot.infrastructure.pdf_pages import (
+    MAX_BACKGROUND_BYTES,
+    PNG_SIGNATURE,
+    background_image,
+    background_pages,
+)
 
 
 def sample_payload():
@@ -54,13 +59,53 @@ def test_background_accepts_png_and_jpeg_as_a_single_page(format):
     with Image.open(BytesIO(background_image(source.getvalue(), 1))) as normalized:
         assert normalized.size == (210, 297)
         assert normalized.getpixel((40, 40)) == (0, 0, 0)
-    with pytest.raises(AppError, match="input"):
+    with pytest.raises(AppError, match="pdf_background_page"):
         background_image(source.getvalue(), 2)
 
 
-def test_background_rejects_non_image_non_pdf_files():
-    with pytest.raises(AppError, match="pdf_background_file"):
-        background_pages(b"PK\x03\x04unsupported")
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        (b"", "pdf_background_empty"),
+        (b"PK\x03\x04unsupported", "pdf_background_format"),
+        (PNG_SIGNATURE + b"corrupt", "pdf_background_file"),
+        (b"%PDF-1.7\ntruncated", "pdf_background_file"),
+    ],
+)
+def test_background_reports_file_specific_errors(source, error):
+    with pytest.raises(AppError, match=error):
+        background_pages(source)
+
+
+def test_background_reports_size_and_password():
+    with pytest.raises(AppError, match="pdf_background_size"):
+        background_pages(b"x" * (MAX_BACKGROUND_BYTES + 1))
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.encrypt("test-password")
+    source = BytesIO()
+    writer.write(source)
+    with pytest.raises(AppError, match="pdf_background_password"):
+        background_pages(source.getvalue())
+
+
+def test_helvetica_bold_prints_latin_and_preserves_cyrillic_in_autoformat():
+    payload = sample_payload()
+    payload["snapshot"]["blocks"][0]["items"][0]["title"] = "English title"
+    payload["settings"] = {"font": "helvetica", "size": 40, "align": "center", "pages": "auto"}
+    documents = PdfDocuments()
+    layout = documents.preview(payload, ("musicians",), "ru")
+    pdf = reader(documents.render(payload, "musicians", "ru", False))
+    assert len(pdf.pages) == layout["page_counts"]["musicians"]
+    printed = {}
+    for page in pdf.pages:
+        page.extract_text(
+            visitor_text=lambda value, cm, tm, font, size: printed.update(
+                {value.strip(): str(font["/BaseFont"])} if value.strip() and font else {}
+            )
+        )
+    assert printed["English title"] == "/Helvetica-Bold"
+    assert "LiberationSans-Bold" in printed["Славик"]
 
 
 @pytest.mark.parametrize("audience", ["musicians", "lights"])
@@ -104,7 +149,7 @@ def test_musicians_keep_large_type_and_omit_all_technical_song_fields():
 
 
 @pytest.mark.parametrize("audience", ["musicians", "lights"])
-def test_export_with_dark_background_outlines_all_printed_text(audience):
+def test_export_with_dark_background_preserves_text_with_white_rectangles(audience):
     payload = sample_payload()
     payload["bot_username"] = "ExampleBot"
     image = BytesIO()
@@ -117,16 +162,17 @@ def test_export_with_dark_background_outlines_all_printed_text(audience):
     assert text(plain) == text(decorated)
     for default, page in zip(plain.pages, decorated.pages, strict=True):
         assert not default.images and page.images
-        outlined = 0
-        for operands, opcode in page.get_contents().operations:
-            if opcode == b"BT":
-                mode = 0
-            elif opcode == b"Tr":
-                mode = operands[0]
-            elif opcode in (b"Tj", b"TJ"):
-                assert mode == 2
-                outlined += 1
-        assert outlined >= 3
+        operations = page.get_contents().operations
+        assert not any(opcode == b"Tr" for _, opcode in operations)
+        default_rects = sum(opcode == b"re" for _, opcode in default.get_contents().operations)
+        rects = [
+            coordinates
+            for index, (coordinates, opcode) in enumerate(operations[:-1])
+            if opcode == b"re" and operations[index + 1][1] == b"f*"
+        ]
+        assert len(rects) > default_rects + 3
+        assert any(opcode == b"rg" and fill == [1, 1, 1] for fill, opcode in operations)
+        assert all(rect[2] < float(page.mediabox.width) for rect in rects)
 
 
 def test_preview_matches_both_pdf_layouts_without_drawing_or_writing_pages(monkeypatch):

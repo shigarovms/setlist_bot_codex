@@ -14,6 +14,7 @@ MAX_BACKGROUND_PAGES = 200
 MAX_IMAGE_PIXELS = 32_000_000
 BACKGROUND_EDGE = 2200
 PREVIEW_EDGE = 1400
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def poppler(program: str, *arguments: str, source: bytes) -> bytes:
@@ -26,8 +27,12 @@ def poppler(program: str, *arguments: str, source: bytes) -> bytes:
             check=True,
             timeout=10,
         ).stdout
-    except (OSError, subprocess.SubprocessError) as exc:
+    except subprocess.CalledProcessError as exc:
+        if b"incorrect password" in exc.stderr.lower():
+            raise AppError("pdf_background_password") from exc
         raise AppError("pdf_background_file") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AppError("pdf_background_processing") from exc
 
 
 def pdf_page_count(source: bytes) -> int:
@@ -56,41 +61,51 @@ def pdf_page_image(source: bytes, page: int, edge: int = PREVIEW_EDGE) -> bytes:
         "-",
         source=source,
     )
-    require(result.startswith(b"\x89PNG\r\n\x1a\n"), "pdf_background_file")
+    require(result.startswith(PNG_SIGNATURE), "pdf_background_file")
     return result
 
 
 def image_source(source: bytes, *, formats: tuple[str, ...]) -> Image.Image:
     try:
         with Image.open(BytesIO(source), formats=formats) as original:
-            require(original.width * original.height <= MAX_IMAGE_PIXELS, "pdf_background_file")
+            require(
+                original.width * original.height <= MAX_IMAGE_PIXELS, "pdf_background_dimensions"
+            )
+            original.thumbnail((BACKGROUND_EDGE, BACKGROUND_EDGE))
             image = ImageOps.exif_transpose(original)
-            image.thumbnail((BACKGROUND_EDGE, BACKGROUND_EDGE))
             rgba = image.convert("RGBA")
             white = Image.new("RGB", rgba.size, "white")
             white.paste(rgba, mask=rgba.getchannel("A"))
             return white
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+    except Image.DecompressionBombError as exc:
+        raise AppError("pdf_background_dimensions") from exc
+    except (OSError, ValueError, SyntaxError) as exc:
         raise AppError("pdf_background_file") from exc
 
 
+def check_source(source: bytes) -> bool:
+    require(bool(source), "pdf_background_empty")
+    require(len(source) <= MAX_BACKGROUND_BYTES, "pdf_background_size")
+    pdf = source.startswith(b"%PDF-")
+    require(pdf or source.startswith((PNG_SIGNATURE, b"\xff\xd8")), "pdf_background_format")
+    return pdf
+
+
 def background_pages(source: bytes) -> int:
-    require(0 < len(source) <= MAX_BACKGROUND_BYTES, "pdf_background_size")
-    if source.startswith(b"%PDF-"):
+    if check_source(source):
         count = pdf_page_count(source)
-        require(count <= MAX_BACKGROUND_PAGES, "pdf_background_file")
+        require(count <= MAX_BACKGROUND_PAGES, "pdf_background_page_limit")
         return count
     image_source(source, formats=("PNG", "JPEG"))
     return 1
 
 
 def background_image(source: bytes, page: int) -> bytes:
-    require(0 < len(source) <= MAX_BACKGROUND_BYTES, "pdf_background_size")
-    if source.startswith(b"%PDF-"):
-        require(1 <= page <= background_pages(source), "input")
+    if check_source(source):
+        require(1 <= page <= background_pages(source), "pdf_background_page")
         source = pdf_page_image(source, page, BACKGROUND_EDGE)
     else:
-        require(page == 1, "input")
+        require(page == 1, "pdf_background_page")
     image = image_source(source, formats=("PNG", "JPEG"))
     output = BytesIO()
     image.save(output, format="PNG")

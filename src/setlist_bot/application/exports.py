@@ -27,7 +27,7 @@ from setlist_bot.domain.export_settings import settings, workspace_settings
 from setlist_bot.domain.rules import flat_content, is_pause, require
 
 Audience = Literal["musicians", "lights"]
-LAYOUT_VERSION = 8
+LAYOUT_VERSION = 9
 
 
 def export_audiences(audience: str) -> tuple[Audience, ...]:

@@ -22,6 +22,13 @@ const words = withBotLabels("workspace-export", {
     background: "Фон страницы", savedBackground: "Сохранённый фон", chooseBackground: "Выберите фон",
     uploadBackground: "Загрузить новый фон", backgroundFile: "Изображение или PDF",
     backgroundName: "Название фона", saveBackground: "Сохранить для коллектива", pdfPage: "Страница PDF",
+    scanHelp: "Как загрузить скан с iPhone",
+    scanSteps: "В приложении «Файлы» откройте «Обзор», нажмите ⋯ и выберите «Отсканировать документы». Сохраните PDF и выберите его здесь.",
+    readingBackground: "Проверяем файл…", savingBackground: "Сохраняем фон…",
+    backgroundUnreadable: "Не удалось прочитать файл на устройстве. Сохраните его в «Файлы» и выберите снова.",
+    backgroundResizeFailed: "Не удалось уменьшить изображение. Уменьшите его размер или сохраните в JPEG и выберите снова.",
+    backgroundFailed: "Не удалось загрузить файл. Проверьте соединение и попробуйте ещё раз.",
+    backgroundTooLarge: "Выберите файл размером до 12 МБ.",
     loadingPage: "Готовим страницу…", previousPage: "Предыдущая страница", nextPage: "Следующая страница",
     pageOf: (page, count) => `Страница ${page} из ${count}`,
   },
@@ -47,6 +54,13 @@ const words = withBotLabels("workspace-export", {
     background: "Page background", savedBackground: "Saved background", chooseBackground: "Choose a background",
     uploadBackground: "Upload a new background", backgroundFile: "Image or PDF",
     backgroundName: "Background name", saveBackground: "Save for the band", pdfPage: "PDF page",
+    scanHelp: "How to upload an iPhone scan",
+    scanSteps: "In Files, open Browse, tap ⋯ and select Scan Documents. Save the PDF and select it here.",
+    readingBackground: "Checking file…", savingBackground: "Saving background…",
+    backgroundUnreadable: "Your device could not read this file. Save it to Files and select it again.",
+    backgroundResizeFailed: "Could not resize the image. Reduce its size or save it as JPEG and select it again.",
+    backgroundFailed: "Could not upload the file. Check your connection and try again.",
+    backgroundTooLarge: "Choose a file up to 12 MB.",
     loadingPage: "Preparing page…", previousPage: "Previous page", nextPage: "Next page",
     pageOf: (page, count) => `Page ${page} of ${count}`,
   },
@@ -163,6 +177,62 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
   return { read, showPages };
 }
 
+const MAX_BACKGROUND_BYTES = 12 * 1024 * 1024;
+const MAX_BACKGROUND_PIXELS = 32_000_000;
+const MAX_SOURCE_PIXELS = 64_000_000;
+const BACKGROUND_EDGE = 2200;
+
+async function resizeBackground(file, t) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, BACKGROUND_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d", { alpha: false });
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const result = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.94));
+    if (!result || result.size > MAX_BACKGROUND_BYTES) throw new Error(t.backgroundResizeFailed);
+    return result;
+  } catch {
+    throw new Error(t.backgroundResizeFailed);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function inspectBackground(file, t, request) {
+  let header;
+  try {
+    header = new DataView(await file.slice(0, 24).arrayBuffer());
+  } catch {
+    throw new Error(t.backgroundUnreadable);
+  }
+  const png = header.byteLength >= 24
+    && header.getUint32(0) === 0x89504e47 && header.getUint32(4) === 0x0d0a1a0a
+    && header.getUint32(12) === 0x49484452;
+  const jpeg = header.byteLength >= 2 && header.getUint16(0) === 0xffd8;
+  const pixels = png ? header.getUint32(16) * header.getUint32(20) : 0;
+  if (pixels > MAX_SOURCE_PIXELS) throw new Error(t.backgroundResizeFailed);
+  const largePng = pixels > MAX_BACKGROUND_PIXELS;
+  if (file.size > MAX_BACKGROUND_BYTES && !png && !jpeg) throw new Error(t.backgroundTooLarge);
+  let upload = largePng || file.size > MAX_BACKGROUND_BYTES ? await resizeBackground(file, t) : file;
+  let result;
+  try {
+    result = await request("export_background_inspect", { file: upload }, "POST");
+  } catch (error) {
+    if (!jpeg || upload !== file || error.data?.error !== "pdf_background_dimensions") throw error;
+    upload = await resizeBackground(file, t);
+    result = await request("export_background_inspect", { file: upload }, "POST");
+  }
+  return { pages: result.pages, upload };
+}
+
 function backgroundField(options, t, request, changed) {
   const root = el("div", "", { class: "pdf-background" });
   if (!options.can_upload_background && !options.backgrounds?.length)
@@ -199,9 +269,11 @@ function backgroundField(options, t, request, changed) {
     const page = el("select", "", { id: "workspace-pdf-background-page" });
     const save = el("button", t.saveBackground, { type: "button", disabled: "" });
     const status = el("p", "", { role: "status" });
-    let activeFile = null, saving = false, attempt = null;
+    const help = el("details", "");
+    help.append(el("summary", t.scanHelp), el("p", t.scanSteps));
+    let activeFile = null, saving = false, attempt = null, selection = 0;
     pageRow.append(el("label", t.pdfPage, { for: page.id }), page);
-    panel.append(el("label", t.backgroundFile, { for: file.id }), file, pageRow,
+    panel.append(el("label", t.backgroundFile, { for: file.id }), file, help, pageRow,
       el("label", t.backgroundName, { for: name.id }), name, save, status);
     choices.append(upload, panel);
     upload.addEventListener("click", () => {
@@ -212,24 +284,25 @@ function backgroundField(options, t, request, changed) {
     const updateSave = () => { save.disabled = !activeFile || !name.value.trim() || saving; };
     name.addEventListener("input", updateSave);
     file.addEventListener("change", async () => {
+      const current = ++selection;
       const selected = file.files[0];
       activeFile = attempt = null;
       pageRow.hidden = true;
       status.textContent = "";
       updateSave();
       if (!selected) return;
-      status.textContent = t.waiting;
+      status.textContent = t.readingBackground;
       try {
-        const { pages } = await request("export_background_inspect", { file: selected }, "POST");
-        if (file.files[0] !== selected) return;
+        const { pages, upload } = await inspectBackground(selected, t, request);
+        if (selection !== current) return;
         page.replaceChildren(...Array.from({ length: pages }, (_, index) =>
           el("option", String(index + 1), { value: String(index + 1) })));
         pageRow.hidden = pages === 1;
         name.value = selected.name.replace(/\.[^.]+$/, "").slice(0, 80);
-        activeFile = selected;
+        activeFile = upload;
         status.textContent = "";
       } catch (error) {
-        if (file.files[0] === selected) status.textContent = error.message;
+        if (selection === current) status.textContent = error.message || t.backgroundFailed;
       } finally { updateSave(); }
     });
     save.addEventListener("click", async () => {
@@ -237,10 +310,10 @@ function backgroundField(options, t, request, changed) {
       saving = file.disabled = name.disabled = page.disabled = true;
       updateSave();
       const title = name.value.trim(), selectedPage = page.value;
-      if (!attempt || attempt.name !== title || attempt.page !== selectedPage)
-        attempt = { name: title, page: selectedPage, request_id: crypto.randomUUID(), file: activeFile };
-      status.textContent = t.waiting;
+      status.textContent = t.savingBackground;
       try {
+        if (!attempt || attempt.name !== title || attempt.page !== selectedPage)
+          attempt = { name: title, page: selectedPage, request_id: crypto.randomUUID(), file: activeFile };
         const result = await request("export_background_save", attempt, "POST");
         saved.append(el("option", result.name, { value: result.id }));
         saved.value = result.id;
@@ -251,7 +324,7 @@ function backgroundField(options, t, request, changed) {
         if (enabled.checked) saved.focus();
         changed();
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = error.message || t.backgroundFailed;
       } finally {
         saving = file.disabled = name.disabled = page.disabled = false;
         updateSave();

@@ -8,6 +8,7 @@ FONTS = {
     "open": "Open Sans",
     "dejavu": "DejaVu Sans",
     "liberation": "Liberation Sans",
+    "helvetica": "Helvetica Bold",
     "serif": "Noto Serif",
 }
 DEFAULTS: dict[str, Any] = {"font": "noto", "size": 40, "align": "left"}

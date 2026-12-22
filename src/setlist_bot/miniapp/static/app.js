@@ -273,7 +273,10 @@ async function api(operation, payload = {}, method = "GET") {
     });
   } catch {
     throw new Error(
-      lang === "ru"
+      file
+        ? (lang === "ru" ? "Не удалось загрузить файл. Проверьте соединение и попробуйте ещё раз."
+          : "Could not upload the file. Check your connection and try again.")
+        : lang === "ru"
         ? "Нет связи. Изменения остались на экране — повторите сохранение."
         : "Connection failed. Your changes remain on screen; retry saving.",
     );
@@ -285,7 +288,15 @@ async function api(operation, payload = {}, method = "GET") {
   if (operation === "export_preview_page" && response.ok) {
     return { blob: await response.blob(), pages: Number(response.headers.get("X-PDF-Page-Count")) };
   }
-  const data = await response.json();
+  const data = await response.json().catch(error => {
+    if (!file) throw error;
+    if (response.status === 413) throw new Error(
+      lang === "ru" ? "Файл слишком большой. Попробуйте уменьшить его размер." : "The file is too large. Try reducing its size.",
+    );
+    throw new Error(
+      lang === "ru" ? "Сервер не смог принять файл. Попробуйте ещё раз." : "The server could not accept this file. Try again.",
+    );
+  });
   if (!response.ok) {
     const error = new Error(data.message ?? "Ошибка / Error");
     error.data = data;

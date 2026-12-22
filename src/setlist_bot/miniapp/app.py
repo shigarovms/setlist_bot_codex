@@ -95,6 +95,10 @@ async def errors(
         status = (
             401
             if exc.code == "miniapp_auth"
+            else 503
+            if exc.code == "pdf_background_processing"
+            else 400
+            if exc.code.startswith("pdf_background_")
             else 409
             if exc.code in ("conflict", "selection_catalog_changed", "import_changed")
             else 403
