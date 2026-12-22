@@ -1419,27 +1419,44 @@ pre {
 #workspace-home .band-performances li { padding: 0; min-inline-size: 0; }
 #workspace-home .performance-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-  align-items: baseline;
-  gap: 3px var(--control-gap);
-  min-block-size: 58px;
-  padding: 9px 11px;
+  grid-template-columns: 46px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 74px;
+  padding: 9px;
   border-radius: var(--radius);
   text-decoration: none;
 }
 .performance-row h3 {
-  grid-column: 1 / -1;
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.18;
 }
-.performance-date, .performance-mark { color: var(--hint); font-size: 13px; }
-.performance-mark { justify-self: end; text-align: right; }
-.performance-mark.needs-answer {
-  color: var(--danger);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  font-weight: 650;
+.performance-name { display: grid; min-inline-size: 0; gap: 4px; }
+.performance-caption { color: var(--hint); font-size: 13px; }
+.performance-calendar {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-block-size: 46px;
+  padding: 5px 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg) 72%, var(--panel));
+  color: var(--hint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.performance-day { color: var(--text); font-size: 18px; font-weight: 650; }
+.performance-chevron {
+  justify-self: center;
+  inline-size: 8px;
+  block-size: 8px;
+  border-block-start: 2px solid var(--hint);
+  border-inline-end: 2px solid var(--hint);
+  transform: rotate(45deg);
 }
 #workspace-home .performance-setlist {
   display: flex;
@@ -1461,6 +1478,7 @@ pre {
 }
 #workspace-home a.performance-setlist.approved-setlist { color: #176541; }
 :root[data-theme="dark"] #workspace-home a.performance-setlist.approved-setlist { color: #a4e6be; }
+#workspace-home a.performance-setlist.needs-answer { color: var(--danger); }
 
 /* Band onboarding: shared tap targets in sheets and full pages. */
 #workspace-home .first-steps .new-band {

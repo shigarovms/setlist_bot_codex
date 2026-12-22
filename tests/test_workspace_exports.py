@@ -133,6 +133,8 @@ async def test_workspace_can_send_one_or_two_pdfs_to_the_authenticated_private_c
     bot = SimpleNamespace(send_document=AsyncMock(), send_media_group=AsyncMock())
     async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
         session = await post(client, 2, "open_shared", scope(world))
+        options = await get(client, 2, "export_options", **scope(world))
+        assert options["bot_url"] == "https://t.me/botToPract696_bot"
         payload = {
             **session,
             "action": "generate",

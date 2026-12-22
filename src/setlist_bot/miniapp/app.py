@@ -413,20 +413,22 @@ async def api(request: web.Request) -> web.Response:
                 guest = await MiniCatalog(service).open_gig(UUID(payload["invitation"]))
                 return web.json_response({"session": str(guest.id)})
             if operation == "export_options" and request.method == "GET":
+                export_invitation_id = None
                 if payload.get("invitation"):
                     scope = await WorkspaceGigs(uow.store, user).confirmed(
                         UUID(payload["invitation"])
                     )
-                    guest_exports = WorkspaceExports(
-                        uow.store, user, invitation_id=scope.invitation.id
+                    group_id, concert_id, export_invitation_id = (
+                        scope.group.id,
+                        scope.event.id,
+                        scope.invitation.id,
                     )
-                    return web.json_response(
-                        await guest_exports.options(scope.group.id, scope.event.id)
-                    )
+                else:
+                    group_id, concert_id = UUID(payload["band"]), UUID(payload["performance"])
+                exports = WorkspaceExports(uow.store, user, invitation_id=export_invitation_id)
+                options = await exports.options(group_id, concert_id)
                 return web.json_response(
-                    await WorkspaceExports(uow.store, user).options(
-                        UUID(payload["band"]), UUID(payload["performance"])
-                    )
+                    {**options, "bot_url": f"https://t.me/{settings.bot_username}"}
                 )
             if operation == "open_shared" and request.method == "POST":
                 shared = await WorkspaceSetlists(uow.store, user).open(

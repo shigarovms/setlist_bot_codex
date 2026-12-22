@@ -1,6 +1,6 @@
 import { withBotLabels } from "./bot-labels.js";
 import { clock, numbered } from "./model.js";
-import { mountPdfExport, pdfTitle } from "./workspace-export.js";
+import { mountPdfExport, pdfCloseLabel, pdfTitle } from "./workspace-export.js";
 
 const copy = withBotLabels("shared-setlist", {
   ru: {
@@ -109,8 +109,9 @@ export function mountSharedSetlist({ root, sharedHeading, data, language, editor
   }
   dialog.addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
 
-  function open(title) {
+  function open(title, closeLabel = t.close) {
     heading.textContent = title;
+    close.textContent = closeLabel;
     message.textContent = "";
     content.replaceChildren();
     toolbar.replaceChildren();
@@ -248,7 +249,7 @@ export function mountSharedSetlist({ root, sharedHeading, data, language, editor
 
   async function openExport(version, revision = null) {
     if (attempt) return;
-    const current = open(pdfTitle(language));
+    const current = open(pdfTitle(language), pdfCloseLabel(language));
     message.textContent = t.working;
     try {
       const options = await read("export_options");

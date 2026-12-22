@@ -847,20 +847,35 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       pending: "pendingInvitation", reconfirm: "reconfirmInvitation",
       conditional: "tentativeInvitation", accepted: "replacementInvitation",
     };
+    const shortDate = new Intl.DateTimeFormat(language, {
+      day: "numeric", month: "short", timeZone: "UTC",
+    });
     for (const row of data.performances) {
       const item = element("li", "");
       const dateLabel = dateText(row.date);
+      const { day, month } = Object.fromEntries(
+        shortDate.formatToParts(new Date(row.date)).map(({ type, value }) => [type, value]),
+      );
+      const year = row.date.slice(0, 4);
+      const date = element("time", "", { datetime: row.date, class: "performance-calendar", "aria-label": dateLabel });
+      date.append(element("span", day, { class: "performance-day", "aria-hidden": "true" }),
+        element("span", month.replace(/\.$/, ""), { "aria-hidden": "true" }));
+      if (Number(year) !== data.current_year)
+        date.append(element("span", year, { class: "performance-year", "aria-hidden": "true" }));
       const eventUrl = performanceUrl(band, row.id, past, page);
       const href = row.invitation ? gigsUrl("invitations", 0, row.invitation) + invitationOrigin(band, past, page) : eventUrl;
       const card = element("a", "", { class: "performance-row", href });
-      card.append(element("h3", row.title || dateLabel),
-        element("span", [row.title ? dateLabel : "", row.city].filter(Boolean).join(" · "), { class: "performance-date" }));
       const label = invitationLabels[row.invitation_status];
-      card.append(label
-        ? element("span", t(label), { class: `performance-mark${row.answer ? " needs-answer" : ""}` })
-        : element("span", "›", { class: "performance-mark", "aria-hidden": "true" }));
+      const name = element("div", "", { class: "performance-name" });
+      name.append(element("h3", row.title || row.city || t("performance")));
+      const details = [row.title && row.city, label && !row.answer && t(label)].filter(Boolean);
+      if (details.length)
+        name.append(element("span", details.join(" · "), { class: "performance-caption" }));
+      card.append(date, name, element("span", "", { class: "performance-chevron", "aria-hidden": "true" }));
       item.append(card);
-      if (row.setlist_access && row.approved) {
+      if (row.answer && label) {
+        item.append(element("a", t(label), { href, class: "performance-setlist needs-answer" }));
+      } else if (row.setlist_access && row.approved) {
         const link = element("a", "", {
           href: `${eventUrl}#shared-list`, class: "performance-setlist approved-setlist status-ready",
         });

@@ -572,6 +572,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 BackButton:{show:()=>{},onClick:fn=>{window.nativeBack=fn}},
                 onEvent:(name,fn)=>{if(name==='themeChanged') window.themeChange=fn},
                 ready:()=>{},expand:()=>{},
+                openTelegramLink:url=>{window.openedTelegramChat=url},
                 close:()=>{window.testClosed=true},
                 isVersionAtLeast:()=>true,setBackgroundColor:color=>{window.nativeBackground=color},
                 enableClosingConfirmation:()=>{},disableClosingConfirmation:()=>{}}};
@@ -1125,7 +1126,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)
                 await browser.wait("document.querySelector('.pdf-viewer img')?.naturalWidth > 0")
-                await browser.click_named(".pdf-viewer button", "← Назад")
+                await browser.click_named(".pdf-viewer button", "← Назад к экспорту")
                 assert await browser.js(
                     "document.getElementById('workspace-pdf-background-enabled').checked"
                 )
@@ -1158,13 +1159,17 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.js("window.nativeBack()")
                 await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
                 bot = SimpleNamespace(send_media_group=AsyncMock())
+                await browser.js("window.openedTelegramChat = undefined")
                 await browser.click_named(".shared-tools button", "Отправить в личный чат")
+                assert await browser.js("window.openedTelegramChat === undefined")
                 await process_catalog_request(engine, bot=bot)
                 await browser.wait(
-                    "document.querySelector('.shared-tools')?.innerText.includes('PDF отправлены')"
+                    "window.openedTelegramChat === 'https://t.me/botToPract696_bot' && "
+                    "document.querySelector('.shared-tools')?.innerText"
+                    ".includes('Файлы отправлены')"
                 )
                 assert len(bot.send_media_group.await_args.args[1]) == 2
-                await browser.click_named(".shared-tools button", "Закрыть")
+                await browser.click_named(".shared-tools button", "Закрыть экспорт")
                 await browser.click_named("#workspace-content button", "Экспорт")
                 await browser.wait(
                     "document.getElementById('workspace-pdf-audience')?.value === 'all'"
@@ -1193,7 +1198,22 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                         .map(option => option.textContent).includes('Большой фон') &&
                         !!document.querySelector('.pdf-actions button:disabled')
                 """)
-                await browser.click_named(".shared-tools button", "Закрыть")
+                await browser.js("""
+                    window.Telegram.WebApp.openTelegramLink = () => { throw new Error('SDK'); };
+                    document.getElementById('workspace-pdf-background-enabled').click();
+                    const audienceSelect = document.getElementById('workspace-pdf-audience');
+                    audienceSelect.value = 'musicians';
+                    audienceSelect.dispatchEvent(new Event('change'));
+                """)
+                bot = SimpleNamespace(send_document=AsyncMock())
+                await browser.click_named(".shared-tools button", "Отправить в личный чат")
+                await process_catalog_request(engine, bot=bot)
+                await browser.wait(
+                    "document.querySelector('.shared-tools')?.innerText"
+                    ".includes('Файл отправлен в личный чат с ботом.')"
+                )
+                bot.send_document.assert_awaited_once()
+                await browser.click_named(".shared-tools button", "Закрыть экспорт")
                 await browser.click_named("#workspace-content button", "Вернуть в работу")
                 await process_catalog_request(engine)
                 await browser.wait(
@@ -2325,7 +2345,7 @@ async def browser_guest_gig(browser, engine, world, origin):
         await browser.wait(
             "document.querySelector('dialog[open] .pdf-viewer img')?.naturalWidth > 0"
         )
-        await browser.click_named("dialog[open] button", "Закрыть")
+        await browser.click_named("dialog[open] button", "Закрыть экспорт")
         await browser.click_back("К приглашению")
         await browser.click_back("Моё расписание")
         await browser.wait("location.search.includes('section=invitations')")
@@ -2552,7 +2572,7 @@ async def browser_performance_cards(browser, engine, world, origin):
         await uow.store.flush()
         await Groups(uow.store, world.admin).decide_member(group.id, member.id, True)
         lists = Setlists(uow.store, world.admin)
-        approved = await lists.create(group.id, date(2027, 2, 1), "Весенний концерт")
+        approved = await lists.create(group.id, date(2026, 12, 31), "Зимний концерт")
         draft = await lists.create(
             group.id, date(2027, 2, 2), "Фестиваль музыки на главной сцене старого города"
         )
@@ -2582,26 +2602,46 @@ async def browser_performance_cards(browser, engine, world, origin):
             )
             for theme in ("light", "dark"):
                 await browser.js(f"document.documentElement.dataset.theme = '{theme}'")
-                assert await browser.js("""
+                await browser.wait("""
                     (() => {
                         const actions = [...document.querySelectorAll('.performance-setlist')];
-                        const mark = document.querySelector('.performance-mark.needs-answer');
-                        return actions.length === 2
+                        const invitation = document.querySelector('.needs-answer');
+                        const inviteStyle = getComputedStyle(invitation);
+                        const editorStyle = getComputedStyle(actions[1]);
+                        const calendars = [...document.querySelectorAll('.performance-calendar')];
+                        return actions.length === 3
                             && actions[0].textContent.includes('Сет-лист утверждён')
                             && actions[1].textContent.includes('Открыть редактор')
-                            && actions[0].offsetWidth === actions[1].offsetWidth
-                            && actions[0].offsetHeight === actions[1].offsetHeight
-                            && actions.every(action => action.offsetHeight >= 44)
-                            && mark.textContent === 'Ответить на приглашение'
-                            && getComputedStyle(mark).textDecorationLine === 'underline'
-                            && !mark.closest('li').querySelector('.performance-setlist')
+                            && actions.every(action => {
+                                const row = action.previousElementSibling;
+                                const arrow = row.querySelector('.performance-chevron')
+                                    .getBoundingClientRect();
+                                const center = (row.getBoundingClientRect().top
+                                    + action.getBoundingClientRect().top) / 2;
+                                const title = row.querySelector('h3');
+                                const titleSize = getComputedStyle(title).fontSize;
+                                return action.offsetWidth === actions[1].offsetWidth
+                                    && action.offsetHeight === actions[1].offsetHeight
+                                    && action.offsetHeight >= 44
+                                    && Math.abs(center - (arrow.top + arrow.height / 2)) < 1
+                                    && parseFloat(titleSize)
+                                        >= parseFloat(getComputedStyle(action).fontSize);
+                            })
+                            && invitation.textContent === 'Ответить на приглашение'
+                            && invitation.href === invitation.previousElementSibling.href
+                            && inviteStyle.textDecorationLine === 'none'
+                            && inviteStyle.color !== editorStyle.color
+                            && inviteStyle.backgroundColor === editorStyle.backgroundColor
+                            && !calendars[0].querySelector('.performance-year')
+                            && calendars[1].lastElementChild.textContent === '2027'
+                            && calendars[1].lastElementChild.className === 'performance-year'
                             && document.documentElement.scrollWidth <= innerWidth;
                     })()
                 """)
                 await browser.assert_button_text_fits()
         await browser.js("document.documentElement.dataset.theme = 'light'")
         await browser.js(
-            "document.querySelector('.needs-answer').closest('a').querySelector('h3').click()"
+            "document.querySelector('.needs-answer').previousElementSibling.querySelector('h3').click()"
         )
         await browser.click_back("К выступлениям")
         await browser.wait("!!document.querySelector('.needs-answer')")

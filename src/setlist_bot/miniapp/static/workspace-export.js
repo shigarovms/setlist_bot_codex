@@ -16,9 +16,10 @@ const words = withBotLabels("workspace-export", {
     download: "Скачать PDF", send: "Отправить в личный чат",
     downloadMusicians: "Скачать PDF для музыкантов", downloadLights: "Скачать PDF для световика",
     waiting: "Запрос обрабатывается…", ready: "PDF готовы к скачиванию.",
-    sent: "PDF отправлены в личный чат с ботом.",
+    sent: "Файл отправлен в личный чат с ботом.",
+    sentBoth: "Файлы отправлены в личный чат с ботом.",
     retry: "Проверить результат",
-    preview: "Предпросмотр", back: "Назад",
+    preview: "Предпросмотр", back: "Назад к экспорту", close: "Закрыть экспорт",
     background: "Фон страницы", savedBackground: "Сохранённый фон", chooseBackground: "Выберите фон",
     hideHeader: "Убрать шапку", removeBackground: "Удалить фон",
     confirmRemoveBackground: name => `Фон «${name}» исчезнет из списка коллектива.`,
@@ -54,9 +55,10 @@ const words = withBotLabels("workspace-export", {
     download: "Download PDF", send: "Send to private chat",
     downloadMusicians: "Download musician PDF", downloadLights: "Download lighting PDF",
     waiting: "Processing your request…", ready: "The PDFs are ready to download.",
-    sent: "The bot sent the PDFs to your private chat.",
+    sent: "The file was sent to your private chat with the bot.",
+    sentBoth: "The files were sent to your private chat with the bot.",
     retry: "Check result",
-    preview: "Preview", back: "Back",
+    preview: "Preview", back: "Back to export", close: "Close export",
     background: "Page background", savedBackground: "Saved background", chooseBackground: "Choose a background",
     hideHeader: "Hide header", removeBackground: "Remove background",
     confirmRemoveBackground: name => `“${name}” will be removed from the band’s list.`,
@@ -86,6 +88,7 @@ function el(tag, value, attributes = {}) {
 }
 
 export function pdfTitle(language) { return words[language].pdf; }
+export function pdfCloseLabel(language) { return words[language].close; }
 
 function select(container, id, label, choices, selected) {
   const node = el("select", "", { id });
@@ -689,8 +692,17 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
       }
       if (result.status === "pending") return;
       if (result.status === "failed") { pending = null; message.textContent = result.message; return; }
-      if (result.delivery === "telegram") message.textContent = t.sent;
-      else if (result.delivery === "preview") {
+      if (result.delivery === "telegram") {
+        message.textContent = result.audience === "all" ? t.sentBoth : t.sent;
+        const telegram = window.Telegram?.WebApp;
+        if (dialog.open && telegram?.initData && options.bot_url) {
+          try {
+            telegram.openTelegramLink?.(options.bot_url);
+          } catch {
+            // The delivery confirmation stays visible if the client cannot open the chat.
+          }
+        }
+      } else if (result.delivery === "preview") {
         message.textContent = "";
         openViewer(result);
       }

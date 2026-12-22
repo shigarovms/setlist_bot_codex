@@ -1,7 +1,7 @@
 import { timingLabel } from "./workspace-timing.js";
 import { withBotLabels } from "./bot-labels.js";
 import { clock } from "./model.js";
-import { pdfTitle, mountPdfExport } from "./workspace-export.js";
+import { mountPdfExport, pdfCloseLabel, pdfTitle } from "./workspace-export.js";
 import { requestDialog } from "./workspace-request-dialog.js";
 
 const words = withBotLabels("workspace-gigs", {
@@ -115,7 +115,8 @@ export function showGigs({ root, data, language, dateText, invitationUrl, setlis
     const dialog = el("dialog", "", { class: "shared-tools", "aria-label": pdfTitle(language) });
     const body = el("div");
     const message = el("p", t.busy, { role: "status" });
-    dialog.append(el("h2", pdfTitle(language)), body, message, button(t.close, () => dialog.close()));
+    dialog.append(el("h2", pdfTitle(language)), body, message,
+      button(pdfCloseLabel(language), () => dialog.close()));
     document.body.append(dialog);
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     dialog.showModal();

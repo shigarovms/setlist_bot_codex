@@ -132,6 +132,7 @@ class Workspace:
             "band": group.name,
             "can_edit_draft": can_edit,
             "admin": member.role == "admin",
+            "current_year": current.year,
             "onboarding": start,
             "has_next": len(rows) > PAGE_SIZE,
             "timing_assignments": [
