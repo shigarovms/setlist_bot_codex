@@ -191,6 +191,7 @@ async def test_template_candidates_reminder_and_cancel_use_existing_staffing(eng
         review = await step(
             client, engine, session, "review", **args, person=found["candidates"][0]["id"]
         )
+        assert review["personal_reference"] == "2"
         await step(client, engine, session, "send", preview=review["request"])
         current = await get(client, 1, "performance_roster", **query)
         assert not current["can_prepare"]

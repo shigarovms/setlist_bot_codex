@@ -320,16 +320,20 @@ class WorkspaceRoster:
             for role in await self.store.get_many(StaffRole, {slot.role_id for slot, _ in targets})
         }
         conflicts = await self.store.staffing_conflicts(set(people), event.date, event.id)
+        personal_reference = {}
+        if "target" in command and replacement is None and targets[0][1] != self.user.id:
+            candidate = people[targets[0][1]]
+            personal_reference["personal_reference"] = (
+                f"@{candidate.username}" if candidate.username else str(candidate.telegram_id)
+            )
         return {
+            **personal_reference,
             "recipients": len(set(people) - {self.user.id}),
             "review": [
                 {
                     "role": roles[slot.role_id],
                     "person": person_caption(people[person], registered=True),
                     "profile_url": fallback_profile(people[person]),
-                    "reference": f"@{people[person].username}"
-                    if people[person].username
-                    else str(people[person].telegram_id),
                     "self": self.user.id == person,
                     "status": status(*conflicts[person]),
                 }

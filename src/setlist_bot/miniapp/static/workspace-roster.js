@@ -150,9 +150,9 @@ export function showRoster({ root, data, band, language, dateText, request, pers
       panel.body.append(label);
     }
     panel.body.append(send);
-    if (slot && !record.replacement && record.review.length === 1 && !record.review[0].self) {
+    if (slot && record.personal_reference) {
       const link = button(personalLabel(language, "create"),
-        event => issueLink(panel, event.currentTarget, slot, record.review[0].reference));
+        event => issueLink(panel, event.currentTarget, slot, record.personal_reference));
       panel.body.append(link);
     }
     send.focus();
