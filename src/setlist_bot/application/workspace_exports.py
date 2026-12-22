@@ -10,8 +10,10 @@ from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.workspace_gigs import WorkspaceGigs
 from setlist_bot.domain.entities import ExportFile, Membership, PdfBackground, Revision, User
 from setlist_bot.domain.export_settings import (
+    BACKGROUND_COLORS,
     FONTS,
     MAX_TARGET_PAGES,
+    background_style,
     group_export,
     profile_settings,
     remember_export,
@@ -53,7 +55,7 @@ class WorkspaceExports:
         require(type(version) is int and version > 0, "input")
         revision = payload.get("revision")
         require(revision is None or isinstance(revision, str), "input")
-        background = payload.get("background")
+        background = payload.get("background") if audience != "lights" else None
         require(background is None or isinstance(background, str), "input")
         return {
             "action": action,
@@ -63,6 +65,11 @@ class WorkspaceExports:
             "version": version,
             "revision": str(UUID(revision)) if revision is not None else None,
             "background": str(UUID(background)) if background is not None else None,
+            **(
+                {"background_style": background_style(payload.get("background_style"))}
+                if background is not None
+                else {}
+            ),
             **(
                 {"settings": validated_settings(payload["settings"])}
                 if "settings" in payload
@@ -87,6 +94,8 @@ class WorkspaceExports:
             "backgrounds": [
                 {"id": str(identifier), "name": name} for identifier, name in backgrounds
             ],
+            "background_colors": BACKGROUND_COLORS,
+            "background_style": background_style(saved.get("background_style")),
             "background": background
             if any(str(identifier) == background for identifier, _ in backgrounds)
             else None,
@@ -94,7 +103,7 @@ class WorkspaceExports:
         }
 
     async def background(self, group_id: UUID, data: dict[str, Any]) -> UUID | None:
-        if not data.get("background"):
+        if data["audience"] == "lights" or not data.get("background"):
             return None
         identifier = UUID(data["background"])
         require(
@@ -164,6 +173,8 @@ class WorkspaceExports:
             user.export_settings = defaults
             return {"settings": data["settings"]}
         snapshot, version = await self._approved(group_id, concert_id, data)
+        background = await self.background(group_id, data)
+        style = background_style(data.get("background_style")) if background is not None else None
         export = await self.exports.create(
             group_id,
             concert_id,
@@ -176,7 +187,8 @@ class WorkspaceExports:
             appearance=data.get(
                 "settings", workspace_settings(self.user.export_settings, group_id)
             ),
-            background=await self.background(group_id, data),
+            background=background,
+            background_style=style,
         )
         await self.store.flush()
         assert renderer is not None
@@ -194,10 +206,12 @@ class WorkspaceExports:
             changes = {
                 "audience": data["audience"],
                 "language": data["language"],
-                "background": data.get("background"),
             }
             if data["audience"] != "lights":
                 changes["settings"] = export.payload["settings"]
+                changes["background"] = str(background) if background is not None else None
+                if style is not None:
+                    changes["background_style"] = style
             user.export_settings = remember_export(user.export_settings, group_id, **changes)
         return {
             "export": str(export.id),

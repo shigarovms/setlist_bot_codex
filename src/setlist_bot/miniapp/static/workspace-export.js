@@ -20,6 +20,9 @@ const words = withBotLabels("workspace-export", {
     retry: "Проверить результат",
     preview: "Предпросмотр", back: "Назад",
     background: "Фон страницы", savedBackground: "Сохранённый фон", chooseBackground: "Выберите фон",
+    backgroundScope: "Только для музыкантов", textColor: "Цвет текста",
+    backgroundColors: { black: "Чёрный", white: "Белый", navy: "Тёмно-синий", burgundy: "Бордовый", gold: "Золотистый" },
+    textBacking: "Белая подложка под текстом", whiteText: "Для белого текста подложка отключена.",
     uploadBackground: "Загрузить новый фон", backgroundFile: "Изображение или PDF",
     backgroundName: "Название фона", saveBackground: "Сохранить для коллектива", pdfPage: "Страница PDF",
     scanHelp: "Как загрузить скан с iPhone",
@@ -52,6 +55,9 @@ const words = withBotLabels("workspace-export", {
     retry: "Check result",
     preview: "Preview", back: "Back",
     background: "Page background", savedBackground: "Saved background", chooseBackground: "Choose a background",
+    backgroundScope: "Musician PDF only", textColor: "Text color",
+    backgroundColors: { black: "Black", white: "White", navy: "Navy", burgundy: "Burgundy", gold: "Gold" },
+    textBacking: "White backing behind text", whiteText: "White text is printed without backing.",
     uploadBackground: "Upload a new background", backgroundFile: "Image or PDF",
     backgroundName: "Background name", saveBackground: "Save for the band", pdfPage: "PDF page",
     scanHelp: "How to upload an iPhone scan",
@@ -233,15 +239,65 @@ async function inspectBackground(file, t, request) {
   return { pages: result.pages, upload };
 }
 
-function backgroundField(options, t, request, changed) {
+function pdfSwitch(id, title, attributes = {}) {
+  const input = el("input", "", { type: "checkbox", role: "switch", id, ...attributes });
+  const row = el("label", "", { class: "pdf-background-toggle", for: id });
+  row.append(el("span", title), input, el("span", "", { class: "pdf-switch-track", "aria-hidden": "true" }));
+  return { input, row };
+}
+
+function backgroundStyleFields(container, options, t, changed) {
+  let color = options.background_style?.color ?? "black";
+  let backing = options.background_style?.backing ?? true;
+  const colors = el("fieldset", "", { class: "pdf-ink" });
+  const name = el("output", "", { class: "pdf-ink-name" });
+  const legend = el("legend", t.textColor);
+  legend.append(name);
+  const palette = el("div", "", { class: "pdf-palette" });
+  const note = el("p", t.whiteText, { id: "workspace-pdf-white-text", class: "pdf-background-note" });
+  const toggle = pdfSwitch("workspace-pdf-backing", t.textBacking, { "aria-describedby": note.id });
+  for (const [key, hex] of Object.entries(options.background_colors ?? {})) {
+    const swatch = el("span", "", { "aria-hidden": "true" });
+    swatch.style.setProperty("--pdf-ink", hex);
+    const button = el("button", "", { type: "button", value: key, "aria-label": t.backgroundColors[key] });
+    button.append(swatch);
+    button.addEventListener("click", () => {
+      color = key;
+      update();
+      changed();
+    });
+    palette.append(button);
+  }
+  function update() {
+    const white = color === "white";
+    toggle.input.disabled = white;
+    toggle.input.checked = backing && !white;
+    note.hidden = !white;
+    name.textContent = t.backgroundColors[color];
+    for (const button of palette.children)
+      button.setAttribute("aria-pressed", String(button.value === color));
+  }
+  toggle.input.addEventListener("change", () => {
+    backing = toggle.input.checked;
+    changed();
+  });
+  colors.append(legend, palette);
+  container.append(colors, toggle.row, note);
+  update();
+  return () => ({ color, backing });
+}
+
+function backgroundField(options, t, request, changed, audience) {
   const root = el("div", "", { class: "pdf-background" });
   if (!options.can_upload_background && !options.backgrounds?.length)
-    return { root: null, read: () => null, ready: () => true };
-  const enabled = el("input", "", { type: "checkbox", id: "workspace-pdf-background-enabled",
-    "aria-controls": "workspace-pdf-background-options" });
-  const toggle = el("label", "", { class: "pdf-background-toggle", for: enabled.id });
-  toggle.append(enabled, el("span", t.background));
+    return { root: null, read: () => ({}), ready: () => true };
+  const { input: enabled, row: toggle } = pdfSwitch("workspace-pdf-background-enabled", t.background,
+    { "aria-controls": "workspace-pdf-background-options" });
   const choices = el("div", "", { class: "pdf-background-options", id: "workspace-pdf-background-options" });
+  const scope = el("p", t.backgroundScope, { class: "pdf-background-note" });
+  const updateScope = () => { scope.hidden = audience.value !== "all"; };
+  audience.addEventListener("change", updateScope);
+  updateScope();
   const saved = el("select", "", { id: "workspace-pdf-background", "aria-label": t.savedBackground });
   const empty = el("option", t.chooseBackground, { value: "", disabled: "" });
   saved.append(empty);
@@ -250,7 +306,7 @@ function backgroundField(options, t, request, changed) {
   enabled.checked = !!options.background;
   saved.value = options.background || "";
   choices.hidden = !enabled.checked;
-  choices.append(saved);
+  choices.append(scope, saved);
   root.append(toggle, choices);
   function update() {
     choices.hidden = !enabled.checked;
@@ -331,8 +387,10 @@ function backgroundField(options, t, request, changed) {
       }
     });
   }
+  const readStyle = backgroundStyleFields(choices, options, t, changed);
   return {
-    root, read: () => enabled.checked ? saved.value || null : null,
+    root, read: () => enabled.checked && saved.value
+      ? { background: saved.value, background_style: readStyle() } : {},
     ready: () => !enabled.checked || !!saved.value,
   };
 }
@@ -352,17 +410,18 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   fields.append(appearance);
   const pdfLanguage = select(fields, "workspace-pdf-language", t.language,
     [["ru", "Русский"], ["en", "English"]], options.language);
-  const background = backgroundField(options, t, request, selectionChanged);
+  const background = backgroundField(options, t, request, selectionChanged, audience);
   const { read: readAppearance, showPages } = pdfAppearanceFields(
     appearance, options, language, "workspace-pdf", background.root,
   );
   const pagePreview = el("div", "", { class: "pdf-page-preview", role: "status" });
   let previewTimer, previewSerial = 0;
   function selection() {
-    const settings = audience.value === "lights" ? options.settings : readAppearance();
-    return settings && background.ready() && {
+    const lightsOnly = audience.value === "lights";
+    const settings = lightsOnly ? options.settings : readAppearance();
+    return settings && (lightsOnly || background.ready()) && {
       audience: audience.value, language: pdfLanguage.value, version, revision,
-      settings, background: background.read(),
+      settings, ...(lightsOnly ? {} : background.read()),
     };
   }
   const methods = [["telegram", t.send], ["preview", t.preview]];
@@ -428,7 +487,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   function schedulePreview() {
     clearTimeout(previewTimer);
     const serial = ++previewSerial;
-    appearance.classList.toggle("pdf-lights-only", audience.value === "lights");
+    appearance.hidden = audience.value === "lights";
     const current = selection();
     pagePreview.textContent = current ? t.counting : background.ready() ? t.invalidPages : t.chooseBackground;
     for (const button of controls.children) button.disabled = !current;

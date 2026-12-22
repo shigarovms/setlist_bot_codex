@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 
-from setlist_bot.domain.export_settings import workspace_settings
+from setlist_bot.domain.export_settings import BACKGROUND_COLORS, workspace_settings
 from setlist_bot.domain.importing import parse_import
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.pdf import STAGE_SIZE, PdfDocuments
@@ -148,31 +149,57 @@ def test_musicians_keep_large_type_and_omit_all_technical_song_fields():
     assert any(value.strip() == "Славик" for value, _ in seen_sizes)
 
 
-@pytest.mark.parametrize("audience", ["musicians", "lights"])
-def test_export_with_dark_background_preserves_text_with_white_rectangles(audience):
+@pytest.mark.parametrize(
+    ("color", "backing", "expected_backing"),
+    [(None, True, True), ("navy", True, True), ("gold", False, False), ("white", True, False)],
+)
+def test_musician_background_styles_apply_to_every_printed_line(color, backing, expected_backing):
     payload = sample_payload()
     payload["bot_username"] = "ExampleBot"
     image = BytesIO()
     Image.new("RGB", (210, 297), color="black").save(image, format="PNG")
     documents = PdfDocuments()
-    plain = reader(documents.render(payload, audience, "ru", False))
+    plain_lights = documents.render(payload, "lights", "ru", False)
+    plain_bytes = documents.render(payload, "musicians", "ru", False)
+    plain = reader(plain_bytes)
     payload["background_image"] = image.getvalue()
-    decorated = reader(documents.render(payload, audience, "ru", False))
+    if color is not None:
+        payload["background_style"] = {"color": color, "backing": backing}
+    decorated = reader(documents.render(payload, "musicians", "ru", False))
+    assert documents.render(payload, "lights", "ru", False) == plain_lights
+    expected_ink = HexColor(BACKGROUND_COLORS[color or "black"]).rgb()
     assert len(plain.pages) == len(decorated.pages)
     assert text(plain) == text(decorated)
     for default, page in zip(plain.pages, decorated.pages, strict=True):
         assert not default.images and page.images
         operations = page.get_contents().operations
         assert not any(opcode == b"Tr" for _, opcode in operations)
-        default_rects = sum(opcode == b"re" for _, opcode in default.get_contents().operations)
         rects = [
             coordinates
             for index, (coordinates, opcode) in enumerate(operations[:-1])
             if opcode == b"re" and operations[index + 1][1] == b"f*"
         ]
-        assert len(rects) > default_rects + 3
-        assert any(opcode == b"rg" and fill == [1, 1, 1] for fill, opcode in operations)
-        assert all(rect[2] < float(page.mediabox.width) for rect in rects)
+        if expected_backing:
+            assert len(rects) > 3
+            assert all(rect[2] < float(page.mediabox.width) for rect in rects)
+            assert sum(rect[1] > float(page.mediabox.height) - 30 for rect in rects) == 2
+            assert sum(0 < rect[1] < 20 and rect[3] < 8 for rect in rects) == 1
+        else:
+            assert not rects
+        active = (0, 0, 0)
+        stack = []
+        for args, opcode in operations:
+            if opcode == b"q":
+                stack.append(active)
+            elif opcode == b"Q":
+                active = stack.pop()
+            elif opcode == b"rg":
+                active = tuple(float(part) for part in args)
+            elif opcode in (b"Tj", b"TJ"):
+                assert active == pytest.approx(expected_ink, abs=1e-6)
+    if color is not None:
+        del payload["background_image"]
+        assert documents.render(payload, "musicians", "ru", False) == plain_bytes
 
 
 def test_preview_matches_both_pdf_layouts_without_drawing_or_writing_pages(monkeypatch):

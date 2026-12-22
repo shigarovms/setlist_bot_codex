@@ -211,13 +211,22 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
         config = await get(client, 2, "export_options", **query)
         assert config["backgrounds"] == [{"id": upload_id, "name": "Чёрная афиша"}]
         assert not config["can_upload_background"] and config["background"] is None
+        assert config["background_style"] == {"color": "black", "backing": True}
         generate = {
             "action": "generate",
             "version": 2,
             "language": "ru",
-            "audience": "musicians",
+            "audience": "all",
             "background": upload_id,
+            "background_style": {"color": "white", "backing": False},
         }
+        await post(
+            client,
+            2,
+            "export_preview",
+            {**musician, **generate, "background_style": {"color": "red", "backing": False}},
+            403,
+        )
         other = await post(
             client,
             1,
@@ -229,14 +238,24 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
         )
         assert foreign["error"] == "not_found"
         preview = await execute(client, engine, 2, musician, {**generate, "delivery": "preview"})
-        assert (await get(client, 2, "export_options", **query))["background"] is None
+        options = await get(client, 2, "export_options", **query)
+        assert (
+            options["background"] is None
+            and options["background_style"] == config["background_style"]
+        )
         params = {**musician, "request": preview["request"], "page": "1"}
         endpoint = "/miniapp/api/export_preview_page"
         assert (await client.get(endpoint, params=params, headers=headers(1))).status == 401
-        result = await client.get(endpoint, params=params, headers=headers(2))
-        assert result.status == 200 and result.headers["X-PDF-Page-Count"] == "1"
-        picture = await result.read()
-        assert picture.startswith(b"\x89PNG")
+        pictures = {}
+        for target in ("musicians", "lights"):
+            result = await client.get(
+                endpoint, params={**params, "audience": target}, headers=headers(2)
+            )
+            assert result.status == 200 and result.headers["X-PDF-Page-Count"] == "1"
+            pictures[target] = await result.read()
+            with Image.open(BytesIO(pictures[target])) as image:
+                # The musician background is black all the way to the page edge.
+                assert image.getpixel((1, 1))[0] == (0 if target == "musicians" else 255)
 
         sent = await post(
             client,
@@ -245,10 +264,32 @@ async def test_pdf_background_page_is_shared_in_band_and_preview_matches_sent_pd
             {**musician, **generate, "delivery": "telegram", "request_id": str(uuid4())},
         )
         assert await deliver_request(engine, sent["request"], bot=bot)
-        assert (await get(client, 2, "export_options", **query))["background"] == upload_id
-        recipient, upload = bot.send_document.await_args.args
+        options = await get(client, 2, "export_options", **query)
+        assert options["background"] == upload_id
+        assert options["background_style"] == generate["background_style"]
+        recipient, uploads = bot.send_media_group.await_args.args
         assert recipient == 2
-        assert pdf_page_image(upload.data, 1) == picture
+        assert {
+            target: pdf_page_image(item.media.data, 1)
+            for target, item in zip(("musicians", "lights"), uploads, strict=True)
+        } == pictures
+
+        lighting = await execute(
+            client,
+            engine,
+            2,
+            musician,
+            {**generate, "audience": "lights", "background": str(uuid4())},
+        )
+        options = await get(client, 2, "export_options", **query)
+        assert options["background"] == upload_id
+        assert options["background_style"] == generate["background_style"]
+        pdf = await client.get(
+            "/miniapp/api/export_download",
+            params={**musician, "request": lighting["request"]},
+            headers=headers(2),
+        )
+        assert pdf_page_image(await pdf.read(), 1) == pictures["lights"]
 
 
 async def test_only_successful_exports_remember_appearance_for_the_current_band(engine, world):

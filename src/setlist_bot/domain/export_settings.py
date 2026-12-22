@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID
 
 from setlist_bot.domain.rules import require
@@ -15,6 +15,32 @@ DEFAULTS: dict[str, Any] = {"font": "noto", "size": 40, "align": "left"}
 MAX_TARGET_PAGES = 200
 MIN_SIZE = 12
 MAX_SIZE = 40
+BACKGROUND_COLORS = {
+    "black": "#111111",
+    "white": "#FFFFFF",
+    "navy": "#15325C",
+    "burgundy": "#822B41",
+    "gold": "#875200",
+}
+
+
+class BackgroundStyle(TypedDict):
+    color: str
+    backing: bool
+
+
+def background_style(value: Any = None) -> BackgroundStyle:
+    if value is None:
+        return {"color": "black", "backing": True}
+    require(
+        isinstance(value, dict)
+        and set(value) == {"color", "backing"}
+        and isinstance(value["color"], str)
+        and value["color"] in BACKGROUND_COLORS
+        and type(value["backing"]) is bool,
+        "input",
+    )
+    return {"color": value["color"], "backing": value["backing"]}
 
 
 def settings(value: dict[str, Any]) -> dict[str, Any]:

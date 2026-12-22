@@ -1109,6 +1109,18 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.querySelector('#workspace-pdf-background option:checked')"
                     "?.textContent === 'Фон'"
                 )
+                await browser.js(
+                    "document.querySelector('.pdf-palette [aria-label=Белый]').click()"
+                )
+                assert await browser.js("""
+                    document.getElementById('workspace-pdf-backing').disabled &&
+                        !document.getElementById('workspace-pdf-backing').checked &&
+                        getComputedStyle(document.querySelector('.pdf-palette [value=white] span'))
+                            .backgroundColor === 'rgb(255, 255, 255)'
+                """)
+                await browser.js("document.querySelector('.pdf-palette [value=gold]').click()")
+                assert await browser.js("document.getElementById('workspace-pdf-backing').checked")
+                await browser.js("document.getElementById('workspace-pdf-backing').click()")
                 await browser.click_named(".shared-tools button", "Предпросмотр")
                 await process_catalog_request(engine)
                 await browser.wait("document.querySelector('.pdf-viewer img')?.naturalWidth > 0")
@@ -1116,6 +1128,17 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 assert await browser.js(
                     "document.getElementById('workspace-pdf-background-enabled').checked"
                 )
+                await browser.js("""
+                    (() => {
+                        const audience = document.getElementById('workspace-pdf-audience');
+                        audience.value = 'lights';
+                        audience.dispatchEvent(new Event('change'));
+                    })();
+                """)
+                assert await browser.js("""
+                    document.querySelector('.pdf-appearance').hidden &&
+                    !document.querySelector('.pdf-actions button:disabled')
+                """)
                 await browser.js("""
                     const audience = document.getElementById('workspace-pdf-audience');
                     audience.value = 'all';
@@ -1144,6 +1167,10 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 await browser.wait(
                     "document.getElementById('workspace-pdf-audience')?.value === 'all'"
                 )
+                assert await browser.js("""
+                    document.querySelector('.pdf-palette [aria-pressed=true]').value === 'gold' &&
+                        !document.getElementById('workspace-pdf-backing').checked
+                """)
                 await browser.click_named(".shared-tools button", "Закрыть")
                 await browser.click_named("#workspace-content button", "Вернуть в работу")
                 await process_catalog_request(engine)

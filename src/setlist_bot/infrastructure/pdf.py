@@ -31,7 +31,13 @@ from unidecode import unidecode
 from setlist_bot.application.exports import Audience
 from setlist_bot.domain.concerts import date_label
 from setlist_bot.domain.display import english_colors, entry_labels, pause_title
-from setlist_bot.domain.export_settings import MAX_SIZE, MIN_SIZE, settings
+from setlist_bot.domain.export_settings import (
+    BACKGROUND_COLORS,
+    MAX_SIZE,
+    MIN_SIZE,
+    background_style,
+    settings,
+)
 from setlist_bot.domain.rules import clock, flat_content, is_pause, totals
 from setlist_bot.transport.i18n import tr
 
@@ -131,7 +137,9 @@ def title_text(title: str, transliterate: bool) -> str:
     return title
 
 
-def paragraph(text: str, size: int = 14, *, bold: bool = False) -> Paragraph:
+def paragraph(
+    text: str, size: int = 14, *, bold: bool = False, ink: colors.Color = colors.black
+) -> Paragraph:
     clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
     typeface = style()["font"]
     font = f"Setlist-{typeface}-{'Bold' if bold else 'Regular'}"
@@ -150,6 +158,7 @@ def paragraph(text: str, size: int = 14, *, bold: bool = False) -> Paragraph:
             fontName=font,
             alignment=1 if style()["align"] == "center" else 0,
             fontSize=size,
+            textColor=ink,
             leading=size * 1.2,
             spaceAfter=0,
             allowWidows=1,
@@ -310,6 +319,20 @@ class PdfDocuments:
             topPadding=padding,
             bottomPadding=padding,
         )
+        image = (
+            ImageReader(BytesIO(payload["background_image"]))
+            if audience == "musicians" and output is not None and payload.get("background_image")
+            else None
+        )
+        print_style = background_style(payload.get("background_style")) if image else None
+        ink = (
+            colors.HexColor(BACKGROUND_COLORS[print_style["color"]])
+            if print_style
+            else colors.black
+        )
+        has_backing = bool(
+            print_style and print_style["backing"] and print_style["color"] != "white"
+        )
         story = (
             self._musicians(
                 snapshot,
@@ -317,14 +340,10 @@ class PdfDocuments:
                 transliterate,
                 document.width - 2 * padding,
                 document.height - 2 * padding,
+                ink,
             )
             if audience == "musicians"
             else self._lights(snapshot, language, transliterate, document.width)
-        )
-        image = (
-            ImageReader(BytesIO(payload["background_image"]))
-            if output is not None and payload.get("background_image")
-            else None
         )
 
         def decorate(canvas: Canvas, doc: BaseDocTemplate) -> None:
@@ -370,6 +389,8 @@ class PdfDocuments:
                 )
                 number_width = pdfmetrics.stringWidth(page_number, FONT, 6)
                 canvas.backing(width - 28 - number_width, 18, number_width, 6)
+            if image is not None:
+                canvas.setFillColor(ink)
             canvas.setFont(FONT, info_size)
             canvas.drawString(document.leftMargin, baseline, left)
             canvas.setFont(FONT, credit_size)
@@ -383,7 +404,7 @@ class PdfDocuments:
             template.onPage = decorate
         document.addPageTemplates(template)
         canvas_type = (
-            LayoutCanvas if output is None else BackgroundCanvas if image is not None else Canvas
+            LayoutCanvas if output is None else BackgroundCanvas if has_backing else Canvas
         )
         document.build(story, canvasmaker=canvas_type)
         return int(document.page)
@@ -404,6 +425,7 @@ class PdfDocuments:
         transliterate: bool,
         width: float,
         height: float,
+        ink: colors.Color,
     ) -> list[Flowable]:
         rows: list[Flowable] = []
         size = style()["size"]
@@ -425,7 +447,7 @@ class PdfDocuments:
                     + "  "
                     + clock(item["duration_seconds"])
                 )
-            rows.append(paragraph(title, size, bold=True))
+            rows.append(paragraph(title, size, bold=True, ink=ink))
 
         breaks: set[int] = set()
         sheets = min(len(rows), style().get("sheets", 1))
