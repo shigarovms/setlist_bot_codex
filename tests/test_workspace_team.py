@@ -7,6 +7,7 @@ from test_repertoire_workspace_music import deliver_request
 from test_workspace_shared_setlist import setup_workspace
 
 from setlist_bot.application.groups import Groups
+from setlist_bot.application.staffing import Staffing
 from setlist_bot.application.team import Team
 from setlist_bot.domain.entities import GigInvitation, Group, Membership, Outbox, User
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
@@ -73,15 +74,16 @@ async def test_invitation_inbox_uses_same_membership_and_restricts_personal_sess
         await act(client, engine, 3, personal, "respond", accept=True, version=inbox[0]["version"])
         assert [row["id"] for row in (await get(client, 3, "bands"))["bands"]] == [band["band"]]
         self_view = await get(client, 3, "team", **band)
-        assert len(self_view["members"]) == 1 and not self_view["admin"]
-        assert {row["name"] for row in self_view["members"][0]["roles"]} == {"Менеджер", "Световик"}
+        assert len(self_view["members"]) == 3 and not self_view["admin"]
+        own = next(row for row in self_view["members"] if row["self"])
+        assert {row["name"] for row in own["roles"]} == {"Менеджер", "Световик"}
         await get(
             client,
             3,
             "team_contact",
             403,
             **band,
-            contact=self_view["members"][0]["roles"][0]["id"],
+            contact=own["roles"][0]["id"],
         )
         await act(
             client, engine, 1, admin, "invite", target=person["id"], reference="3", roles="Гитара"
@@ -140,7 +142,7 @@ async def test_requests_role_removal_admin_rights_and_leave_keep_booking(engine,
             client, engine, 1, admin, "role_remove", target=card["id"], version=card["version"]
         )
         own = await get(client, 2, "team", **band)
-        assert own["members"][0]["roles"] == []
+        assert next(row for row in own["members"] if row["self"])["roles"] == []
         await act(
             client, engine, 1, admin, "grant", target=target["id"], version=own["own"]["version"]
         )
@@ -157,6 +159,32 @@ async def test_requests_role_removal_admin_rights_and_leave_keep_booking(engine,
                 GigInvitation, concert_id=world.concert.id, user_id=world.member.id
             )
             assert bookings[0].status == "confirmed"
+
+
+async def test_member_sees_team_roles_and_usernames_without_pending_applications(engine, world):
+    await setup_workspace(engine, world)
+    band = {"band": str(world.group.id)}
+    async with PostgresUnitOfWork(engine) as uow:
+        admin = await uow.store.get(User, world.admin.id)
+        admin.profile = {"name": "Майк"}
+        admin.username = "mike_live"
+        member = await uow.store.get(User, world.member.id)
+        member.language = "en"
+        own = (await uow.store.find(Membership, user_id=admin.id, group_id=world.group.id))[0]
+        own.requested_roles = ["Закрытая заявка"]
+        await Groups(uow.store, world.stranger).register(world.group.id, "Новый участник")
+        staffing = Staffing(uow.store, admin)
+        role = await staffing.role(world.group.id, "Радиотехник")
+        contact = await staffing.set_permanent(world.group.id, role.id, admin.id)
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        team = await get(client, 2, "team", **band)
+        owner, member = team["members"]
+        assert not team["admin"] and owner["right"] == "owner" and member["self"]
+        assert owner["name"] == "Майк" and owner["username"] == "mike_live"
+        assert owner["roles"] == [{"id": str(contact.id), "name": "RF manager"}]
+        assert owner["requested"] is None and owner["invitation"] is None
+        await get(client, 2, "team_contact", 403, **band, contact=str(contact.id))
+        await get(client, 3, "team", 403, **band)
 
 
 async def test_invite_rechecks_target_and_actor_and_transfer_checks_owner(engine, world):

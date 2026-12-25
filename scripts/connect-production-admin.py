@@ -23,7 +23,7 @@ PRODUCTION = Path("/opt/setlist_bot_codex")
 SANDBOX = Path("/opt/setlist_bot_sandbox")
 ROLE = "setlist_web_admin"
 CONTAINER = "setlist_bot_codex-db-1"
-SCHEMA = "91f64a3d8b27"
+SCHEMA = "d4c0f7a92b61"
 READ_TABLES = (
     "users",
     "professional_roles",

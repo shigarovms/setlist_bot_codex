@@ -130,7 +130,7 @@ export function quickDecision({ row, language, api, refresh, status }) {
   return root;
 }
 
-export function teamView({ root, language, requests, refresh, status, dateText, contactUrl, exit }) {
+export function teamView({ root, language, requests, refresh, status, dateText, profileLink, contactUrl, exit }) {
   const t = copy[language];
 
   const modal = title => requestDialog({
@@ -300,9 +300,9 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     };
   }
 
-  function renderTeam(data) {
+  function renderTeam(data, ownOnly) {
     teamData = data;
-    root.append(el("h2", t[data.admin ? "title" : "myRoles"]));
+    root.append(el("h2", t[ownOnly ? "myRoles" : "title"]));
     const menu = el("div", "", { class: "toolbar" });
     if (data.admin) menu.append(button(t.invite, inviteMenu, true));
     menu.append(button(t.request_roles, () => roleForm()));
@@ -315,7 +315,15 @@ export function teamView({ root, language, requests, refresh, status, dateText, 
     for (const row of data.members) {
       const item = el("li", "", { id: `team-${row.id}` });
       const heading = el("h3");
-      heading.append(performerCaption(row));
+      if (row.username) {
+        const handle = "@" + row.username;
+        const link = profileLink(handle, "https://t.me/" + encodeURIComponent(row.username));
+        link.classList.add("team-handle");
+        if (row.name !== handle) heading.append(row.name + " — ");
+        heading.append(link);
+      } else {
+        heading.append(performerCaption(row));
+      }
       item.append(heading, el("p", `${t[row.right]} · ${t[row.status]}`));
       const roles = el("div", "", { class: "toolbar" });
       for (const role of row.roles) {

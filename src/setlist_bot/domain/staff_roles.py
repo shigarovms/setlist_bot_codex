@@ -45,7 +45,10 @@ ROLES = {
         "Системный инженер по звуку",
         "системщик по звуку|audio system engineer|system engineer",
     ),
-    "rf": ("Радиотехник", "техник радиосистем|rf technician|rf engineer|радиоинженер"),
+    "rf": (
+        "РЧ менеджер",
+        "радиотехник|техник радиосистем|RF manager|rf technician|rf engineer|радиоинженер",
+    ),
     "playback": ("Инженер плейбэка", "плейбэк|плейбек|плейбэк-инженер|playback|playback engineer"),
     "backline": (
         "Бэклайн-техник",
@@ -82,6 +85,13 @@ ALIASES = {
 SOUND_ROLES = {"foh", "mon", "audio_tech", "system", "rf", "playback"}
 AMBIGUOUS = {"фон", "tm", "тм", "техник", "инженер", "оператор"}
 GENERAL_SOUND = {"ru": "Звукорежиссёр", "en": "Sound engineer"}
+RF_TITLE = {"ru": ROLES["rf"][0], "en": "RF manager"}
+
+
+def role_display(name: str, language: str) -> str:
+    if normalize(name) in ("радиотехник", "рч менеджер", "rf manager"):
+        return RF_TITLE.get(language, RF_TITLE["ru"])
+    return name
 
 
 class RoleIndex:
@@ -106,15 +116,21 @@ class RoleIndex:
         target, skill = self.key(required), self.key(offered)
         return target == skill or target == "sound" and skill in SOUND_ROLES
 
-    def profile_choice(self, name: str) -> tuple[str | None, list[str], bool]:
+    def profile_choice(self, name: str, language: str = "ru") -> tuple[str | None, list[str], bool]:
         key = self.key(name)
         if key == "sound":
             return None, [self.titles.get(role, ROLES[role][0]) for role in ("foh", "mon")], True
         if key in self.titles:
-            return self.titles[key], [], False
+            return role_display(self.titles[key], language), [], False
         close = get_close_matches(normalize(name), self.aliases, n=10, cutoff=0.55)
         nearby = list(dict.fromkeys(self.aliases[alias] for alias in close))
-        return None, [self.titles[match] for match in nearby if match != "sound"][:3], False
+        return (
+            None,
+            [role_display(self.titles[match], language) for match in nearby if match != "sound"][
+                :3
+            ],
+            False,
+        )
 
     @staticmethod
     def _names(value: str) -> list[str]:

@@ -8,7 +8,7 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 
-from setlist_bot.domain.export_settings import BACKGROUND_COLORS, workspace_settings
+from setlist_bot.domain.export_settings import BACKGROUND_COLORS, MAX_SIZE, workspace_settings
 from setlist_bot.domain.importing import parse_import
 from setlist_bot.domain.rules import AppError
 from setlist_bot.infrastructure.pdf import STAGE_SIZE, PdfDocuments
@@ -142,11 +142,36 @@ def test_musicians_keep_large_type_and_omit_all_technical_song_fields():
         page.extract_text(
             visitor_text=lambda value, cm, tm, font, size: seen_sizes.append((value, size))
         )
-    assert any("Славик" in value and size == 40 for value, size in seen_sizes)
+    assert any("Славик" in value and size == MAX_SIZE for value, size in seen_sizes)
     assert "03:43" not in text(pdf) and "BPM" not in text(pdf)
     assert "фиолетовый" not in text(pdf) and "коммент" not in text(pdf)
     assert "Чистое время" not in text(pdf)
     assert any(value.strip() == "Славик" for value, _ in seen_sizes)
+
+
+@pytest.mark.parametrize("hide_header", [False, True])
+def test_short_musician_list_is_centered_on_the_sheet(hide_header):
+    from reportlab.pdfbase import pdfmetrics
+
+    payload = sample_payload()
+    payload["hide_header"] = hide_header
+    payload["settings"] = {"font": "noto", "size": 40, "align": "left", "pages": 1}
+    payload["snapshot"]["blocks"][0]["items"] = payload["snapshot"]["blocks"][0]["items"][:1]
+    pdf = reader(PdfDocuments().render(payload, "musicians", "ru", False))
+    assert len(pdf.pages) == 1
+    positions = []
+
+    def record(value, cm, tm, font, size):
+        if value.strip() == "Розовый фламинго":
+            width = pdfmetrics.stringWidth(value.strip(), "Setlist-noto-Bold", size)
+            positions.append((cm[4] + tm[4] + width / 2, cm[5] + tm[5] + size * 0.4, size))
+
+    pdf.pages[0].extract_text(visitor_text=record)
+    assert len(positions) == 1
+    x, y, size = positions[0]
+    assert x == pytest.approx(A4[0] / 2, abs=0.1)
+    assert y == pytest.approx(A4[1] / 2, abs=0.1)
+    assert size == MAX_SIZE
 
 
 @pytest.mark.parametrize(
@@ -291,7 +316,6 @@ def test_lights_include_fields_timing_blocks_encore_and_positive_lead_ins():
         "KEY: Bbmin;",
         "<выход> & актёр",
         "15:00",
-        "Итого:",
         "00:30",
     ):
         assert expected in value
@@ -392,7 +416,7 @@ def test_long_titles_and_large_setlists_add_pages_without_shrinking_or_losing_ti
         page.extract_text(
             visitor_text=lambda value, cm, tm, font, size: sizes.append((value, size))
         )
-    assert all(size == 40 for value, size in sizes if "Песня" in value or "Ш" in value)
+    assert all(size == MAX_SIZE for value, size in sizes if "Песня" in value or "Ш" in value)
 
 
 def test_large_lighting_notes_split_across_pages_and_repeat_headers():
@@ -406,24 +430,35 @@ def test_large_lighting_notes_split_across_pages_and_repeat_headers():
     assert sum("Комментарий" in page.extract_text() for page in pdf.pages) >= 2
 
 
-@pytest.mark.parametrize("language", ["ru", "en"])
-def test_empty_pause_is_blank_for_musicians_but_keeps_lighting_time_and_total(language):
+@pytest.mark.parametrize(
+    ("language", "label"),
+    [
+        ("ru", "Запланированная длительность выступления"),
+        ("en", "Planned performance duration"),
+    ],
+)
+def test_lighting_pdf_uses_planned_duration_without_replacing_song_or_pause_times(language, label):
     from setlist_bot.domain.rules import pause_item, totals
 
     payload = sample_payload()
     items = payload["snapshot"]["blocks"][0]["items"]
     payload["snapshot"]["blocks"][0]["items"] = [items[0], pause_item(180, ""), items[1]]
+    payload["performance_duration_seconds"] = 45 * 60
     before = deepcopy(payload)
     musician_text = text(reader(PdfDocuments().render(payload, "musicians", language, False)))
     lighting_text = text(reader(PdfDocuments().render(payload, "lights", language, False)))
     assert "03:00" not in musician_text
     assert "03:00" in lighting_text
     assert totals(payload["snapshot"])[2] == 223 + 180 + 218
-    assert "10:21" in lighting_text
+    assert "10:21" not in lighting_text
+    assert f"{label}: 45:00" in lighting_text
     assert payload == before
+    del payload["performance_duration_seconds"]
+    lighting_text = text(reader(PdfDocuments().render(payload, "lights", language, False)))
+    assert label not in lighting_text and "10:21" not in lighting_text
 
 
-@pytest.mark.parametrize("font_size", [12, 22, 30, 40])
+@pytest.mark.parametrize("font_size", [12, 22, 30, 42])
 def test_musician_baseline_spacing_scales_with_type_and_manual_warnings(font_size):
     payload = sample_payload()
     block = payload["snapshot"]["blocks"][0]

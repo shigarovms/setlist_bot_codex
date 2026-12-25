@@ -14,7 +14,7 @@ from setlist_bot.domain.export_settings import (
     workspace_settings,
 )
 from setlist_bot.domain.rules import require
-from setlist_bot.domain.staff_roles import GENERAL_SOUND
+from setlist_bot.domain.staff_roles import GENERAL_SOUND, role_display
 
 PROFILE_KIND = "miniapp_profile_action"
 TEXT_LIMITS = {"name": 200, "city": 200, "about": 1000}
@@ -33,10 +33,13 @@ class WorkspaceProfile:
         self.store, self.user = store, user
 
     def view(self) -> dict[str, Any]:
+        profile = {key: value for key, value in self.user.profile.items() if key in FIELDS}
+        if "roles" in profile:
+            profile["roles"] = [role_display(name, self.user.language) for name in profile["roles"]]
         return {
             "language": self.user.language,
             "version": self.user.profile_version,
-            "profile": {key: value for key, value in self.user.profile.items() if key in FIELDS},
+            "profile": profile,
             "pdf": {"settings": workspace_settings(self.user.export_settings), "fonts": FONTS},
         }
 
@@ -46,7 +49,7 @@ class WorkspaceProfile:
         index = await RoleDictionary(self.store).index()
         roles = []
         for name in index.local_names(source):
-            title, choices, sound = index.profile_choice(name)
+            title, choices, sound = index.profile_choice(name, language)
             if title is None:
                 choices.append(GENERAL_SOUND[language] if sound else name)
             roles.append({"source": name, "title": title, "choices": choices, "sound": sound})

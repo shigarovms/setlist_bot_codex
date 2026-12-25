@@ -22,6 +22,7 @@ from setlist_bot.domain.entities import (
     User,
 )
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 
 TEAM_SESSION = "miniapp_membership"
@@ -37,6 +38,23 @@ def person_name(person: User, member: Membership | None = None) -> str:
         or person.display_name
         or (f"@{person.username}" if person.username else "—")
     )
+
+
+def team_identity(person: User, member: Membership) -> dict[str, str | None]:
+    nickname = member.musical_role if member.musical_role != str(person.telegram_id) else ""
+    name = (
+        (nickname if member.status == "pending" else "")
+        or person.profile.get("name")
+        or person.display_name
+        or nickname
+    )
+    profile = fallback_profile(person) if not name else None
+    return {
+        "name": name or (f"@{person.username}" if person.username else "—"),
+        "username": person.username,
+        "profile_url": profile,
+        "profile_id": str(person.telegram_id) if profile else None,
+    }
 
 
 def text_field(body: dict[str, Any], field: str, limit: int) -> str:
@@ -66,7 +84,7 @@ class WorkspaceTeam:
         return member, group
 
     async def inbox(self) -> dict[str, Any]:
-        invitations = []
+        invitations: list[dict[str, Any]] = []
         memberships = await self.store.find(Membership, user_id=self.user.id)
         for member in sorted(memberships, key=lambda row: row.group_id):
             if member.invitation is None:
@@ -86,7 +104,10 @@ class WorkspaceTeam:
                     ),
                     "id": str(member.id),
                     "version": member.version,
-                    "roles": member.invitation["roles"],
+                    "roles": [
+                        role_display(name, self.user.language)
+                        for name in member.invitation["roles"]
+                    ],
                     "already_member": member.status == "active",
                 }
             )
@@ -100,21 +121,25 @@ class WorkspaceTeam:
         own = (await self.store.find(Membership, group_id=group_id, user_id=self.user.id))[0]
         admin = own.role == "admin" and not own_only
         owner = group.owner_id == self.user.id
-        roles = {role.id: role.name for role in await self.store.find(StaffRole, group_id=group_id)}
-        rows = (
-            [
+        roles = {
+            role.id: role_display(role.name, self.user.language)
+            for role in await self.store.find(StaffRole, group_id=group_id)
+        }
+        if own_only:
+            rows = [own]
+        elif admin:
+            rows = [
                 row
                 for row in await self.store.find(Membership, group_id=group_id)
                 if row.status != "left" or row.invitation
             ]
-            if admin
-            else [own]
-        )
+        else:
+            rows = await self.store.find(Membership, group_id=group_id, status="active")
         rows.sort(key=lambda row: (row.user_id != group.owner_id, row.id))
-        selected = rows[page * limit : (page + 1) * limit] if admin else rows
+        selected = rows if own_only else rows[page * limit : (page + 1) * limit]
         ids = {row.user_id for row in selected}
         people = {u.id: u for u in await self.store.get_many(User, ids)}
-        filters = {} if admin else {"user_id": self.user.id}
+        filters = {"user_id": self.user.id} if own_only else {}
         by_user: dict[UUID, list[dict[str, str]]] = {}
         for contact in await self.store.find(
             StaffContact, group_id=group_id, permanent=True, **filters
@@ -132,22 +157,26 @@ class WorkspaceTeam:
             "admin": admin,
             "owner": owner,
             "own": {"id": str(own.id), "version": own.version},
-            "has_next": admin and len(rows) > (page + 1) * limit,
+            "has_next": not own_only and len(rows) > (page + 1) * limit,
             "members": [
                 {
                     "id": str(row.id),
-                    "name": person_name(people[row.user_id], row),
-                    "profile_url": fallback_profile(people[row.user_id]),
-                    "profile_id": str(people[row.user_id].telegram_id)
-                    if fallback_profile(people[row.user_id])
-                    else None,
+                    **team_identity(people[row.user_id], row),
                     "status": row.status,
                     "right": "owner" if row.user_id == group.owner_id else row.role,
                     "roles": sorted(
                         by_user.get(row.user_id, []), key=lambda role: role["name"].casefold()
                     ),
-                    "invitation": row.invitation["roles"] if row.invitation and admin else None,
-                    "requested": row.requested_roles,
+                    "invitation": [
+                        role_display(name, self.user.language) for name in row.invitation["roles"]
+                    ]
+                    if row.invitation and admin
+                    else None,
+                    "requested": [
+                        role_display(name, self.user.language) for name in row.requested_roles
+                    ]
+                    if row.requested_roles is not None and (admin or row.id == own.id)
+                    else None,
                     "version": row.version,
                     "self": row.id == own.id,
                     "removable": admin
@@ -176,7 +205,7 @@ class WorkspaceTeam:
             "band": group.name,
             "id": str(contact.id),
             "version": contact.version,
-            "name": role.name,
+            "name": role_display(role.name, self.user.language),
             "performer": person_name(people[contact.user_id]),
             "priority": contact.priority,
             "hidden": position is None,

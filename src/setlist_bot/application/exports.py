@@ -30,7 +30,7 @@ from setlist_bot.domain.export_settings import (
 from setlist_bot.domain.rules import flat_content, is_pause, require
 
 Audience = Literal["musicians", "lights"]
-LAYOUT_VERSION = 11
+LAYOUT_VERSION = 12
 FILENAME_AUDIENCE = {
     "ru": {"musicians": "для музыкантов", "lights": "для световика"},
     "en": {"musicians": "for musicians", "lights": "for lighting"},
@@ -217,6 +217,8 @@ class Exports:
             and source.payload.get("bot_username") == self.bot_username
             and source.payload.get("lighting_snapshot") == lighting
             and source.payload.get("concert_date") == current_concert.date.isoformat()
+            and source.payload.get("performance_duration_seconds")
+            == current_concert.performance_duration_seconds
         ):
             return source
         # RU: Старое меню может многократно запросить те же обновлённые поля.
@@ -232,6 +234,7 @@ class Exports:
             "lighting_snapshot": lighting,
             "concert_date": current_concert.date.isoformat(),
             "concert_label": date_label(current_concert.date, source.payload.get("language", "ru")),
+            "performance_duration_seconds": current_concert.performance_duration_seconds,
         }
         candidates = await self.store.find(
             ExportSnapshot,

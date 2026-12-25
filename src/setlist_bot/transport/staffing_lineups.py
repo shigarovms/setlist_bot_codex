@@ -21,6 +21,7 @@ from setlist_bot.domain.entities import (
 )
 from setlist_bot.domain.rules import normalize, require
 from setlist_bot.domain.staff_input import role_person
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.response_context import staffing_context
@@ -76,7 +77,8 @@ async def event_lineup(c: Controller, identifier: UUID, page: int = 0) -> Respon
         active = by_slot.get(slot.id, [])
         person = people[active[0].user_id] if active else None
         confirmed = bool(active and active[0].status == "confirmed")
-        line = f"{number}. {roles[slot.role_id].name}"
+        role_name = role_display(roles[slot.role_id].name, c.language)
+        line = f"{number}. {role_name}"
         if not slot.required:
             line += " · " + c.t("staff_not_needed")
         if confirmed and person:
@@ -127,9 +129,7 @@ async def event_lineup(c: Controller, identifier: UUID, page: int = 0) -> Respon
                 if person
                 else c.t("staff_invite_or_remove")
             )
-            label = (
-                f"{'✅ ' if confirmed else ''}{number}. {roles[slot.role_id].name[:64]}: {label}"
-            )
+            label = f"{'✅ ' if confirmed else ''}{number}. {role_name[:64]}: {label}"
             buttons.append((label, action(c, "slot", slot_id=str(slot.id), version=slot.version)))
         if person and (admin or confirmed) and page * 8 <= number - 1 < (page + 1) * 8:
             if url := fallback_profile(person):
@@ -185,7 +185,7 @@ async def template_view(
     # EN: Batch-load the full lineup and paginate only the role actions.
     for index, slot in enumerate(row.slots):
         role = roles[UUID(slot["role_id"])]
-        label = f"{index + 1}. {role.name[:64]}"
+        label = f"{index + 1}. {role_display(role.name, c.language)[:64]}"
         default_person = defaults[index]
         if default_person is not None:
             label += ": " + person_name(people[default_person])[:48]
@@ -652,5 +652,8 @@ async def lineup_action(c: Controller, op: str, data: dict[str, Any]) -> Respons
             )
         )
         buttons.append((c.t("menu_back"), f"sf_lineup {event.id.hex}"))
-        return Response(role.name + "\n\n" + c.t("staff_slot_explanation"), buttons)
+        return Response(
+            role_display(role.name, c.language) + "\n\n" + c.t("staff_slot_explanation"),
+            buttons,
+        )
     return None

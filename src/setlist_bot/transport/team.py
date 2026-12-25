@@ -13,6 +13,7 @@ from setlist_bot.domain.entities import (
     StaffRole,
 )
 from setlist_bot.domain.rules import require
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.transport.controller import Controller, Response
 
 
@@ -20,11 +21,12 @@ async def invitation(c: Controller, member: Membership) -> Response:
     require(c.private and member.user_id == c.user.id, "forbidden")
     group = await Team(c.store, c.user).validate(member)
     assert member.invitation is not None
+    roles = [role_display(name, c.language) for name in member.invitation["roles"]]
     response = Response(
         c.t(
             "team_roles_invitation" if member.status == "active" else "team_invitation",
             group=group.name,
-            roles=", ".join(member.invitation["roles"]),
+            roles=", ".join(roles),
         ),
         [
             (
@@ -41,7 +43,7 @@ async def invitation(c: Controller, member: Membership) -> Response:
                 "onboarding_invitation",
                 sender=sender,
                 name=group.name,
-                roles="\n".join("• " + r for r in member.invitation["roles"]),
+                roles="\n".join("• " + role for role in roles),
             )
             response.buttons[0] = (c.t("onboarding_invite_accept"), response.buttons[0][1])
             response.buttons[1] = (c.t("onboarding_no"), response.buttons[1][1])
@@ -68,7 +70,10 @@ async def members(c: Controller, group_id: UUID, page: int = 0) -> Response:
         for m in await c.store.find(Membership, group_id=group_id)
         if m.status != "left" or m.invitation
     ]
-    roles = {r.id: r.name for r in await c.store.find(StaffRole, group_id=group_id)}
+    roles = {
+        role.id: role_display(role.name, c.language)
+        for role in await c.store.find(StaffRole, group_id=group_id)
+    }
     contacts = await c.store.find(StaffContact, group_id=group_id, permanent=True)
     from setlist_bot.domain.entities import User
     from setlist_bot.domain.telegram_identity import fallback_profile, person_caption

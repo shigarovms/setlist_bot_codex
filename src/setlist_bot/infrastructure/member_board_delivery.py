@@ -17,6 +17,7 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.transport.controller import Response
 from setlist_bot.transport.i18n import tr
@@ -58,7 +59,10 @@ async def deliver_members(bot: Bot, uow: PostgresUnitOfWork, event: Outbox) -> b
             return result
     members = await uow.store.find(Membership, group_id=group.id, status="active")
     users = {u.id: u for u in await uow.store.get_many(User, {m.user_id for m in members})}
-    roles = {r.id: r.name for r in await uow.store.find(StaffRole, group_id=group.id)}
+    roles = {
+        role.id: role_display(role.name, group.language)
+        for role in await uow.store.find(StaffRole, group_id=group.id)
+    }
     contacts = await uow.store.find(StaffContact, group_id=group.id, permanent=True)
     by_person: dict[object, list[str]] = {}
     for contact in contacts:

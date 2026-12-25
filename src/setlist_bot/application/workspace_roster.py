@@ -31,6 +31,7 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 
 ROSTER_KIND = "miniapp_roster"
@@ -105,7 +106,7 @@ class WorkspaceRoster:
             return person_caption(person, registered=person.id in registered)
 
         roles = {
-            role.id: role.name
+            role.id: role_display(role.name, self.user.language)
             for role in await self.store.get_many(StaffRole, {slot.role_id for slot in rows})
         }
         by_slot: dict[UUID, list[GigInvitation]] = {}
@@ -316,7 +317,7 @@ class WorkspaceRoster:
             person.id: person for person in await self.store.get_many(User, {p for _, p in targets})
         }
         roles = {
-            role.id: role.name
+            role.id: role_display(role.name, self.user.language)
             for role in await self.store.get_many(StaffRole, {slot.role_id for slot, _ in targets})
         }
         conflicts = await self.store.staffing_conflicts(set(people), event.date, event.id)

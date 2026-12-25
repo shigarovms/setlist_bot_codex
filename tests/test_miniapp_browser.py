@@ -767,6 +767,10 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "document.querySelector('.timing-placeholder .timing-time').click()"
                 )
                 await browser.wait("!!document.querySelector('.timing-wheel-dialog[open]')")
+                await browser.wait("""
+                    [...document.querySelectorAll('.timing-wheel button[aria-pressed=true]')]
+                       .map(button => button.textContent).join(':') === '07:00'
+                """)
                 assert await browser.js("""
                     [...document.querySelectorAll('.timing-wheels > :last-child button')]
                       .map(button => button.textContent).join(',')
@@ -774,13 +778,13 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 """)
                 await browser.click_named(".timing-wheel-dialog button", "55")
                 await browser.click_named(".timing-wheel-dialog button", "Готово")
-                assert await browser.js("document.querySelector('[name=start]').value === '10:55'")
+                assert await browser.js("document.querySelector('[name=start]').value === '07:55'")
                 await browser.js(
                     "document.querySelector('.timing-placeholder .timing-time').click()"
                 )
                 await browser.wait("""
                     [...document.querySelectorAll('.timing-wheel button[aria-pressed=true]')]
-                       .map(button => button.textContent).join(':') === '10:55'
+                       .map(button => button.textContent).join(':') === '07:55'
                 """)
                 await browser.click_named(".timing-wheel-dialog button", "Закрыть")
                 await browser.js("document.querySelector('.timing-form [name=label]').focus()")
@@ -1265,6 +1269,15 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "!!document.getElementById('repertoire-query') && "
                     "document.querySelectorAll('.workspace-list a').length === 2"
                 )
+                assert await browser.js("""
+                    const song = document.querySelector('.repertoire-songs a');
+                    const tabs = document.querySelector('.section-tabs').textContent;
+                    const duration = song.querySelector('.repertoire-song-duration');
+                    tabs.includes('Актуальные песни') && tabs.includes('🗑️ Архив песен') &&
+                    getComputedStyle(song).textDecorationLine === 'none' &&
+                    getComputedStyle(duration).whiteSpace === 'nowrap' &&
+                    song.querySelector('.repertoire-song-icon').textContent === '✎'
+                """)
                 await browser.js("""
                     document.getElementById('repertoire-query').value = 'Kometa';
                     document.querySelector('.workspace-search').requestSubmit();

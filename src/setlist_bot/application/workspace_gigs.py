@@ -27,6 +27,7 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.rules import flat_content, is_pause, require, totals
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import normalized_username
 
 GIG_SESSION = "miniapp_gig"
@@ -168,7 +169,7 @@ class WorkspaceGigs:
             )
         }
         roles = {
-            role.id: role.name
+            role.id: role_display(role.name, self.user.language)
             for role in await self.store.get_many(StaffRole, {s.role_id for s in slots.values()})
         }
         return {
@@ -230,7 +231,7 @@ class WorkspaceGigs:
                 "city": event.city,
                 "type": event.performance_type,
                 "info": event.extra_info,
-                "role": role.name,
+                "role": role_display(role.name, self.user.language),
                 "status": row.status,
                 "answers": answers,
                 "setlist": row.status == "confirmed",

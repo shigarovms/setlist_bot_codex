@@ -57,7 +57,13 @@ from setlist_bot.domain.entities import (
     User,
     now,
 )
-from setlist_bot.domain.export_settings import FONTS, remember_export, settings, workspace_settings
+from setlist_bot.domain.export_settings import (
+    FONTS,
+    MAX_SIZE,
+    remember_export,
+    settings,
+    workspace_settings,
+)
 from setlist_bot.domain.importing import (
     FIELDS,
     SPACED_SEPARATOR,
@@ -3461,7 +3467,7 @@ class Controller:
         if command == "slformat":
             group_id = UUID(data["group_id"])
             config = workspace_settings(self.user.export_settings, group_id)
-            if values[1] in ("font", "size", "align"):
+            if values[1] in ("font", "size"):
                 require(len(values) == 3, "input")
                 config[values[1]] = int(values[2]) if values[1] == "size" else values[2]
                 if values[1] == "size":
@@ -3483,10 +3489,6 @@ class Controller:
                     else self.t("export_size", value=config["size"]),
                     f"slformat {identifier.hex} sizes",
                 ),
-                (
-                    self.t("export_align", value=self.t("align_" + config["align"])),
-                    f"slformat {identifier.hex} alignment",
-                ),
             ]
             if data["approved"]:
                 export_actions = [
@@ -3502,18 +3504,13 @@ class Controller:
             elif values[1] == "sizes":
                 buttons = [
                     (f"{size} pt", f"slformat {identifier.hex} size {size}")
-                    for size in range(24, 41)
-                ]
-            elif values[1] == "alignment":
-                buttons = [
-                    (self.t("align_" + align), f"slformat {identifier.hex} align {align}")
-                    for align in ("left", "center")
+                    for size in range(24, MAX_SIZE + 1)
                 ]
             buttons.append(
                 (
                     self.t("menu_back"),
                     f"slmenu {identifier.hex} options"
-                    if values[1] not in ("fonts", "sizes", "alignment")
+                    if values[1] not in ("fonts", "sizes")
                     else f"slformat {identifier.hex} main",
                 )
             )

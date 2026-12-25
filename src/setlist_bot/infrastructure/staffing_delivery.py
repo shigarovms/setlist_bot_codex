@@ -18,6 +18,7 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.i18n import tr
@@ -76,7 +77,11 @@ async def deliver_staffing(
                 role = await uow.store.get(StaffRole, slot.role_id)
                 day = confirmation_date(row.date, person.language)
                 performance = " · ".join(filter(None, (day, concert.title, concert.city)))
-                role_label = tr(person.language, "staff_cancelled_role", role=role.name)
+                role_label = tr(
+                    person.language,
+                    "staff_cancelled_role",
+                    role=role_display(role.name, person.language),
+                )
                 body = Response(
                     f"{group.name}\n{performance}\n{role_label}",
                     [(tr(person.language, "staff_my"), "my_gigs")],

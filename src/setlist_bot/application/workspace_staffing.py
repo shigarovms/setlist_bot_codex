@@ -11,6 +11,7 @@ from setlist_bot.application.workspace_team import person_name, text_field
 from setlist_bot.domain.entities import LineupTemplate, Membership, StaffContact, StaffRole, User
 from setlist_bot.domain.rules import normalize, require
 from setlist_bot.domain.staff_input import role_person
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 
 PREFERENCES = ("preferred", "normal", "hidden")
@@ -99,7 +100,7 @@ class WorkspaceStaffing:
             item = {
                 "id": str(row.id),
                 "name": name,
-                "role": role,
+                "role": role_display(role, self.user.language),
                 "preference": row.preference,
                 "experience": row.worked_count,
                 "version": row.version,
@@ -135,7 +136,7 @@ class WorkspaceStaffing:
             )
         }
         names = {
-            str(role.id): role.name
+            str(role.id): role_display(role.name, self.user.language)
             for role in await self.store.get_many(
                 StaffRole, {UUID(slot["role_id"]) for slot in row.slots}
             )

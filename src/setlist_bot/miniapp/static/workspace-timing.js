@@ -236,7 +236,6 @@ export function showTiming({ root, data, performance, request, readHistory, refr
       body.replaceChildren();
       revealed = null;
       for (const item of source.rows) addRow(item);
-      lastTime = newestTime(source.rows);
       ensureBlank();
       updateDates();
     },
@@ -246,17 +245,26 @@ export function showTiming({ root, data, performance, request, readHistory, refr
   fields.append(table, events, history, save, notify);
   form.append(fields, status, retry);
   root.append(form);
-  let attempt, working = false, revealed = null, lastTime = newestTime(data.rows);
+  let attempt, working = false, revealed = null;
   for (const row of data.rows) addRow(row);
   ensureBlank();
   updateDates();
 
-  function newestTime(rows) {
-    return rows.at(-1)?.end || rows.at(-1)?.start || "10:00";
-  }
-
   function rowValues(row) {
     return Object.fromEntries([...row.querySelectorAll("input")].map(field => [field.name, field.value]));
+  }
+
+  function initialTime(row, name) {
+    if (name === "end") {
+      const start = rowValues(row).start;
+      if (start) return start;
+    }
+    const rows = eventRows();
+    for (let index = rows.indexOf(row) - 1; index >= 0; index--) {
+      const { start, end } = rowValues(rows[index]);
+      if (end || start) return end || start;
+    }
+    return "07:00";
   }
 
   function blank(row) {
@@ -374,8 +382,7 @@ export function showTiming({ root, data, performance, request, readHistory, refr
 
     function timeControl(name, optional) {
       const input = element("input", "", { type: "hidden", name });
-      const trigger = button("", () => timeWheel(t[name], input.value, lastTime, optional, t, value => {
-        if (value) lastTime = value;
+      const trigger = button("", () => timeWheel(t[name], input.value, initialTime(row, name), optional, t, value => {
         show(value);
         ensureBlank();
       }));

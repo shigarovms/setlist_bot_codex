@@ -350,6 +350,27 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
   color: var(--hint);
   font-variant-numeric: tabular-nums;
 }
+.workspace-list.repertoire-songs:not(:empty) {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.repertoire-songs li { min-inline-size: 0; padding: 0; border: 0; background: transparent; }
+.repertoire-songs li + li { border-block-start: 1px solid var(--line); border-radius: 0; }
+#workspace-home .repertoire-songs a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content 1.2em;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 46px;
+  padding: 8px 11px;
+  color: var(--text);
+  text-decoration: none;
+}
+.repertoire-song-title { overflow-wrap: anywhere; }
+.repertoire-song-duration { color: var(--hint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.repertoire-song-icon { color: var(--button); text-align: center; }
 .song-details { overflow-wrap: anywhere; }
 .song-details dt { font-weight: 700; }
 .song-details dd { margin: 0 0 10px; white-space: pre-wrap; }
@@ -681,6 +702,10 @@ header h1.performance-title { font-size: clamp(23px, 6vw, 28px); }
   border-radius: 8px;
 }
 .staff-lineup-row input { width: 100%; }
+#workspace-home a.team-handle {
+  color: var(--button);
+  overflow-wrap: anywhere;
+}
 a.profile-link, #workspace-home a.profile-link {
   display: inline-flex;
   align-items: center;

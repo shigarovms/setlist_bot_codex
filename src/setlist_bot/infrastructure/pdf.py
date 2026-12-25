@@ -38,7 +38,7 @@ from setlist_bot.domain.export_settings import (
     background_style,
     settings,
 )
-from setlist_bot.domain.rules import clock, flat_content, is_pause, totals
+from setlist_bot.domain.rules import clock, flat_content, is_pause
 from setlist_bot.transport.i18n import tr
 
 FONT = "SetlistNoto"
@@ -193,7 +193,7 @@ class PdfDocuments:
     def _config(payload: dict[str, Any], audience: Audience) -> dict[str, Any]:
         if audience == "lights":
             return {"font": "noto", "size": 16, "align": "left"}
-        return settings(payload.get("settings", {}))
+        return {**settings(payload.get("settings", {})), "align": "center"}
 
     def preview(
         self, payload: dict[str, Any], audiences: tuple[Audience, ...], language: str
@@ -349,9 +349,18 @@ class PdfDocuments:
                 document.width - 2 * padding,
                 document.height - 2 * padding,
                 ink,
+                center_inset=document.topMargin - document.bottomMargin
+                if output is not None and page_count == 1
+                else None,
             )
             if audience == "musicians"
-            else self._lights(snapshot, language, transliterate, document.width)
+            else self._lights(
+                snapshot,
+                language,
+                transliterate,
+                document.width,
+                payload.get("performance_duration_seconds"),
+            )
         )
 
         def decorate(canvas: Canvas, doc: BaseDocTemplate) -> None:
@@ -439,6 +448,8 @@ class PdfDocuments:
         width: float,
         height: float,
         ink: colors.Color,
+        *,
+        center_inset: float | None,
     ) -> list[Flowable]:
         rows: list[Flowable] = []
         size = style()["size"]
@@ -464,11 +475,17 @@ class PdfDocuments:
 
         breaks: set[int] = set()
         sheets = min(len(rows), style().get("sheets", 1))
+        story: list[Flowable] = []
         if sheets > 1:
             heights = [row.wrap(width, height)[1] + gap for row in rows]
             if max(heights) <= height:
                 breaks = self._balanced_breaks(heights, sheets, height)
-        story: list[Flowable] = []
+        elif center_inset is not None and rows:
+            # Compensate for the space reserved for the header when centering on the sheet.
+            used = sum(row.wrap(width, height)[1] for row in rows) + gap * (len(rows) - 1)
+            offset = (height - used - center_inset) / 2
+            if offset > 0 and used + gap + offset <= height:
+                story.append(Spacer(1, offset))
         for index, row in enumerate(rows):
             if index in breaks:
                 story.append(PageBreak())
@@ -502,11 +519,15 @@ class PdfDocuments:
         return breaks if len(breaks) == sheets - 1 else set()
 
     def _lights(
-        self, snapshot: dict[str, Any], language: str, transliterate: bool, width: float
+        self,
+        snapshot: dict[str, Any],
+        language: str,
+        transliterate: bool,
+        width: float,
+        planned_duration: int | None,
     ) -> list[Flowable]:
         story: list[Flowable] = []
         blocks = snapshot["blocks"]
-        _, _, total = totals(snapshot)
         columns = (45, 190, 80, 52, 200, width - 567)
         for block in blocks:
             rows = [
@@ -561,30 +582,15 @@ class PdfDocuments:
                 )
             )
             story += [table, Spacer(1, 22)]
-        summary = LongTable(
-            [
-                [
-                    "",
-                    paragraph(tr(language, "timing_total", time="").rstrip(), 16, bold=True),
-                    paragraph(clock(total), 16, bold=True),
-                    "",
-                    "",
-                    "",
-                ],
-            ],
-            colWidths=columns,
-        )
-        summary.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ]
+        if planned_duration is not None:
+            story.append(
+                paragraph(
+                    tr(language, "pdf_planned_duration", time=clock(planned_duration)),
+                    16,
+                    bold=True,
+                )
             )
-        )
-        story.append(summary)
-        story.append(Spacer(1, 8))
+            story.append(Spacer(1, 8))
         story.append(
             paragraph(
                 tr(language, "average_pause", time=clock(snapshot["default_pause_seconds"])), 13

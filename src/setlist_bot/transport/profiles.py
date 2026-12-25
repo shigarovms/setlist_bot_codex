@@ -9,6 +9,7 @@ from setlist_bot.application.profiles import Profiles
 from setlist_bot.application.role_dictionary import RoleDictionary
 from setlist_bot.domain.entities import Confirmation, now
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.transport.controller import Controller, Response
 
 STEPS = ("name", "roles", "city", "availability", "about", "confirm")
@@ -27,7 +28,7 @@ def summary(c: Controller, values: dict[str, Any]) -> str:
     lines = []
     for key in ("name", "roles", "city", "substitutions", "travel", "about"):
         if key == "roles":
-            value = ", ".join(values.get(key, [])) or "—"
+            value = ", ".join(role_display(name, c.language) for name in values.get(key, [])) or "—"
         elif key in ("substitutions", "travel") and key in values:
             value = c.t("profile_yes" if values[key] else "profile_no")
         else:
@@ -191,7 +192,7 @@ async def resolve_roles(
     index = await RoleDictionary(c.store).index()
     for position in range(start, len(names)):
         name = names[position]
-        title, nearby, sound = index.profile_choice(name)
+        title, nearby, sound = index.profile_choice(name, c.language)
         if title is not None:
             names[position] = title
             continue

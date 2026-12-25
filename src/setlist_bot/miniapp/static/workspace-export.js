@@ -2,7 +2,7 @@ import { withBotLabels } from "./bot-labels.js";
 const words = withBotLabels("workspace-export", {
   ru: {
     language: "Язык", audience: "Для кого",
-    font: "Шрифт", size: "Размер шрифта", align: "Выравнивание",
+    font: "Шрифт", size: "Размер шрифта",
     mode: "Подбор оформления", fixed: "Вручную", fit: "Автоформат",
     automatic: "Авто", pages: "Страниц", reset: "Подобрать для сцены",
     fewer: "На страницу меньше", more: "На страницу больше",
@@ -12,7 +12,6 @@ const words = withBotLabels("workspace-export", {
     minimumPages: count => `При минимальном кегле получится ${count} стр.`,
     small: "Текст может быть мелковат для чтения с пола.", very_small: "Текст может быть слишком мелким для чтения с пола.",
     recommended: (size, count) => `Для сцены попробуйте ${size} pt на ${count} стр.`,
-    left: "Слева", center: "По центру",
     download: "Скачать PDF", send: "Отправить в личный чат",
     downloadMusicians: "Скачать PDF для музыкантов", downloadLights: "Скачать PDF для световика",
     waiting: "Запрос обрабатывается…", ready: "PDF готовы к скачиванию.",
@@ -41,7 +40,7 @@ const words = withBotLabels("workspace-export", {
   },
   en: {
     language: "Language", audience: "Audience",
-    font: "Font", size: "Font size", align: "Alignment",
+    font: "Font", size: "Font size",
     mode: "Sizing", fixed: "Manual", fit: "Auto fit",
     automatic: "Auto", pages: "Pages", reset: "Fit for stage",
     fewer: "One fewer page", more: "One more page",
@@ -51,7 +50,6 @@ const words = withBotLabels("workspace-export", {
     minimumPages: count => `The smallest font still needs ${count} pages.`,
     small: "Text on the floor may be hard to read while standing.", very_small: "Text on the floor may be very hard to read while standing.",
     recommended: (size, count) => `For the stage, try ${size} pt on ${count} ${count === 1 ? "page" : "pages"}.`,
-    left: "Left", center: "Center",
     download: "Download PDF", send: "Send to private chat",
     downloadMusicians: "Download musician PDF", downloadLights: "Download lighting PDF",
     waiting: "Processing your request…", ready: "The PDFs are ready to download.",
@@ -108,7 +106,7 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
   const mode = el("div", "", { class: "pdf-mode", id: prefix + "-mode", role: "group", "aria-label": t.mode });
   const manual = el("div", "", { class: "pdf-manual" });
   const fitted = el("div", "", { class: "pdf-field" });
-  const sizes = Array.from({ length: 29 }, (_, index) => [String(index + 12), (index + 12) + " pt"]);
+  const sizes = Array.from({ length: 31 }, (_, index) => [String(index + 12), (index + 12) + " pt"]);
   const size = select(manual, prefix + "-size", t.size, sizes, String(options.settings.size));
   const pages = el("input", "", { id: prefix + "-pages", type: "number", inputmode: "numeric",
     min: "1", max: String(options.max_pages ?? 200), step: "1", placeholder: t.automatic });
@@ -133,8 +131,6 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
     mode.append(button);
   }
   container.append(mode, manual, fitted, reset);
-  const align = select(container, prefix + "-align", t.align,
-    [["left", t.left], ["center", t.center]], options.settings.align);
   pages.addEventListener("input", () => {
     automatic = !pages.value && !pages.validity.badInput;
     updateSteps();
@@ -176,7 +172,7 @@ export function pdfAppearanceFields(container, options, language, prefix = "work
     updateSteps();
   }
   function read() {
-    const appearance = { font: font.value, size: Number(size.value), align: align.value };
+    const appearance = { font: font.value, size: Number(size.value), align: "center" };
     if (mode.dataset.mode === "size") return appearance;
     if (automatic) return { ...appearance, pages: "auto" };
     if (!pages.checkValidity()) return null;

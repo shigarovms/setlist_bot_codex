@@ -44,6 +44,20 @@ def observed(row):
     return {"performance": row["id"], "version": row["version"], "epoch": row["epoch"]}
 
 
+async def test_creation_options_fill_short_history_without_duplicate_cities(engine, world):
+    await setup_workspace(engine, world)
+    band = str(world.group.id)
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        options = await get(client, 1, "performance_options", band=band)
+        assert options["cities"] == ["Москва", "Санкт-Петербург"]
+        async with PostgresUnitOfWork(engine) as uow:
+            lists = Setlists(uow.store, world.admin)
+            await lists.create(world.group.id, today() - timedelta(days=1), city="мск")
+            await lists.create(world.group.id, today() - timedelta(days=2), city="Тула")
+        options = await get(client, 1, "performance_options", band=band)
+        assert options["cities"] == ["Москва", "Тула", "Санкт-Петербург"]
+
+
 async def test_creation_options_only_count_past_active_performances(engine, world):
     await setup_workspace(engine, world)
     group = world.group.id

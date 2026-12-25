@@ -26,6 +26,14 @@ async def clear_synthetic_audit(engine):
 async def test_migration_round_trip_and_schema_match(database_url, engine):
     for args in [("downgrade", "base"), ("upgrade", "head"), ("check",)]:
         alembic(database_url, *args)
+    async with engine.connect() as connection:
+        role = (
+            await connection.execute(
+                text("SELECT title, aliases FROM professional_roles WHERE key='rf'")
+            )
+        ).one()
+    assert role.title == "РЧ менеджер"
+    assert {"радиотехник", "RF manager", "rf technician"}.issubset(role.aliases)
 
 
 async def test_article_default_retains_audited_mono_and_all_performance_data(

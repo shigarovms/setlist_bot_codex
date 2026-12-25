@@ -25,6 +25,7 @@ from setlist_bot.domain.entities import (
 )
 from setlist_bot.domain.rules import require
 from setlist_bot.domain.staff_input import role_person
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.response_context import staffing_context
@@ -151,7 +152,7 @@ async def lineup_people(
         role = roles[UUID(value["role_id"])].name if value.get("role_id") else value["role_name"]
         person = people[UUID(value["user_id"])] if value.get("user_id") else None
         return (
-            role,
+            role_display(role, c.language),
             person,
             person_caption(person, registered=person.id in registered, fallback="—")
             if person

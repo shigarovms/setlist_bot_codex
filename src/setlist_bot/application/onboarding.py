@@ -18,6 +18,7 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.rules import AppError, require
+from setlist_bot.domain.staff_roles import role_display
 
 ENTRY = "onboard_entry"
 REQUEST = "onboard_request"
@@ -74,9 +75,8 @@ async def role_choices(store: Store, user: User, group_id: UUID | None = None) -
     if user.language == "en":
         common = ("Vocals", "Guitar", "Bass", "Keys", "Drums", "Sound", "Lighting", "Tour manager")
     roles = await store.find(StaffRole, group_id=group_id) if group_id else []
-    return list(dict.fromkeys([*user.profile.get("roles", []), *common, *(r.name for r in roles)]))[
-        :24
-    ]
+    choices = [*user.profile.get("roles", []), *common, *(role.name for role in roles)]
+    return list(dict.fromkeys(role_display(name, user.language) for name in choices))[:24]
 
 
 class Onboarding:

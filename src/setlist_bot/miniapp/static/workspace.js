@@ -42,7 +42,7 @@ const copy = withBotLabels("workspace", {
     login: "Войти через Telegram", logout: "Выйти", openBot: "Открыть бота",
     loginFailed: "Не удалось войти. Попробуйте ещё раз.",
     startBot: "Откройте бота и нажмите «Старт», затем повторите вход.",
-    active: "Активные песни", archive: "Архив песен",
+    active: "Актуальные песни", archive: "🗑️ Архив песен",
     search: "Найти песню", noSongs: "В этом разделе пока нет песен.", noMatches: "Песни не найдены.",
     toSongs: "К списку песен", duration: "Длительность", lights: "Свет", comment: "Комментарий",
     aliases: "Альтернативные названия", archived: "В архиве",
@@ -84,7 +84,7 @@ const copy = withBotLabels("workspace", {
     login: "Sign in with Telegram", logout: "Sign out", openBot: "Open the bot",
     loginFailed: "Could not sign in. Try again.",
     startBot: "Open the bot and press Start, then sign in again.",
-    active: "Active songs", archive: "Archived songs",
+    active: "Active songs", archive: "🗑️ Archived songs",
     search: "Find a song", noSongs: "There are no songs here yet.", noMatches: "No matching songs.",
     toSongs: "Back to song list", duration: "Duration", lights: "Lights", comment: "Notes",
     aliases: "Alternate titles", archived: "Archived",
@@ -905,7 +905,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         nav.append(element("a", staffingLabel(language, section), { href: staffingUrl(section) }));
     content.append(nav);
     const view = teamView({
-      root: content, language, dateText, refresh: load,
+      root: content, language, dateText, refresh: load, profileLink: telegramLink,
       status: message => { status.textContent = message; },
       contactUrl: id => `${teamUrl(page)}&contact=${encodeURIComponent(id)}`,
       exit: () => location.assign(teamContact ? teamUrl(page) : homeUrl()),
@@ -935,7 +935,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (inbox || personalLink) view.renderInbox(data.invitations);
     else if (teamContact) view.renderContact(data);
     else {
-      view.renderTeam(data);
+      view.renderTeam(data, ownRoles);
       if (openInvite && data.admin) {
         openInvite = false;
         view.openInvite();
@@ -1123,11 +1123,13 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       content.append(actions);
     }
     if (!data.songs.length) status.textContent = t(query ? "noMatches" : "noSongs");
-    const list = element("ul", "", { class: "workspace-list" });
+    const list = element("ul", "", { class: "workspace-list repertoire-songs" });
     for (const row of data.songs) {
       const item = element("li", "");
-      const link = element("a", row.title, { href: repertoireUrl(band, { archived, page, query, song: row.id }) });
-      link.append(element("span", row.duration, { class: "workspace-duration" }));
+      const link = element("a", "", { href: repertoireUrl(band, { archived, page, query, song: row.id }) });
+      link.append(element("span", row.title, { class: "repertoire-song-title" }),
+        element("span", row.duration, { class: "repertoire-song-duration" }),
+        element("span", archived === "0" ? "✎" : "›", { class: "repertoire-song-icon", "aria-hidden": "true" }));
       item.append(link);
       list.append(item);
     }

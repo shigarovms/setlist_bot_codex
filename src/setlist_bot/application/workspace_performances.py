@@ -139,9 +139,13 @@ class WorkspacePerformances:
             key = normalize(city)
             counts[key] += 1
             labels.setdefault(key, city)
+        cities = [labels[key] for key, _ in counts.most_common(3)]
+        for city in ("Москва", "Санкт-Петербург"):
+            if len(cities) < 3 and normalize(city) not in counts:
+                cities.append(city)
         return {
             "types": PRESET_TYPES,
-            "cities": [labels[key] for key, _ in counts.most_common(3)],
+            "cities": cities,
             "lineups": [
                 {"id": str(row.id), "name": row.name} for row in await self.lineups(group_id)
             ],

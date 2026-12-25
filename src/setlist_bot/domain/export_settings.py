@@ -11,10 +11,10 @@ FONTS = {
     "helvetica": "Helvetica Bold",
     "serif": "Noto Serif",
 }
-DEFAULTS: dict[str, Any] = {"font": "noto", "size": 40, "align": "left"}
+DEFAULTS: dict[str, Any] = {"font": "noto", "size": 42, "align": "center"}
 MAX_TARGET_PAGES = 200
 MIN_SIZE = 12
-MAX_SIZE = 40
+MAX_SIZE = 42
 BACKGROUND_COLORS = {
     "black": "#111111",
     "white": "#FFFFFF",

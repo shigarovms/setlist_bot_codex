@@ -30,6 +30,7 @@ from setlist_bot.domain.entities import (
 from setlist_bot.domain.export_settings import workspace_settings
 from setlist_bot.domain.rules import AppError, normalize, require
 from setlist_bot.domain.staff_input import role_person
+from setlist_bot.domain.staff_roles import role_display
 from setlist_bot.domain.telegram_identity import fallback_profile, person_caption
 from setlist_bot.transport.controller import Controller, Response
 from setlist_bot.transport.render import render_setlist
@@ -275,7 +276,7 @@ async def contacts_view(c: Controller, group_id: UUID, page: int = 0) -> Respons
         caption = person_caption(person, registered=True, fallback="—")
         buttons.append(
             (
-                f"{role.name} · {caption} · {c.t(label)}",
+                f"{role_display(role.name, c.language)} · {caption} · {c.t(label)}",
                 action(c, "contact", contact_id=str(contact.id)),
             )
         )
@@ -342,9 +343,10 @@ async def invitation_view(
                     if any(not item.sent for item in current)
                     else "staff_delivery_unsent"
                 )
+    role_name = role_display(role.name, c.language)
     text = (
         f"{group.name} · {button_date(event.date)}\n{event.title} · {event.city}\n"
-        f"{role.name} · {person_caption(person, registered=True, fallback='—')}\n{c.t(status_key)}"
+        f"{role_name} · {person_caption(person, registered=True, fallback='—')}\n{c.t(status_key)}"
     )
     if event.extra_info:
         text += "\n\n" + event.extra_info
@@ -651,7 +653,7 @@ async def handle(c: Controller, command: str, args: str) -> Response:
                 for slot in await c.store.get_many(GigSlot, {row.slot_id for row in shown})
             }
             history_roles = {
-                role.id: role.name
+                role.id: role_display(role.name, c.language)
                 for role in await c.store.get_many(
                     StaffRole, {slot.role_id for slot in history_slots.values()}
                 )
@@ -937,10 +939,10 @@ async def handle(c: Controller, command: str, args: str) -> Response:
             person = people[slot.preferred_user_id]
             busy, tentative = conflicts[person.id]
             busy_any |= busy > 0
-            role = roles[slot.role_id]
+            role = role_display(roles[slot.role_id].name, c.language)
             caption = person_caption(person, registered=True, fallback="—")
             lines.append(
-                f"{role.name[:32]} · {caption[:24]} · "
+                f"{role[:32]} · {caption[:24]} · "
                 + c.t(
                     "staff_conflicts"
                     if busy
