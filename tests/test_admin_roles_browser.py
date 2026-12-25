@@ -76,16 +76,16 @@ async def test_role_editor_can_save_in_chromium(engine, tmp_path):
             await browser.call("Page.navigate", {"url": str(server.make_url("/roles"))})
             await wait("document.querySelector('[name=title]') !== null")
             await browser.js(
-                "document.querySelector('[name=title]').value='Технический директор';"
-                "document.querySelector('[name=aliases]').value='technical director';"
+                "document.querySelector('[name=title]').value='Координатор площадки';"
+                "document.querySelector('[name=aliases]').value='venue coordinator';"
                 "document.querySelector('[name=title]').closest('form').requestSubmit()"
             )
             await wait(
                 "location.search.includes('saved') && document.querySelector('table') !== null"
             )
-            assert await browser.js("document.body.innerText.includes('Технический директор')")
+            assert await browser.js("document.body.innerText.includes('Координатор площадки')")
         async with PostgresUnitOfWork(engine) as uow:
-            assert len(await uow.store.find(ProfessionalRole, title="Технический директор")) == 1
+            assert len(await uow.store.find(ProfessionalRole, title="Координатор площадки")) == 1
     finally:
         if browser:
             browser.reader.cancel()

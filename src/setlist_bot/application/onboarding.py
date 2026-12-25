@@ -71,9 +71,20 @@ async def role_choices(store: Store, user: User, group_id: UUID | None = None) -
         "Звук",
         "Свет",
         "Тур-менеджер",
+        "Технический директор",
     )
     if user.language == "en":
-        common = ("Vocals", "Guitar", "Bass", "Keys", "Drums", "Sound", "Lighting", "Tour manager")
+        common = (
+            "Vocals",
+            "Guitar",
+            "Bass",
+            "Keys",
+            "Drums",
+            "Sound",
+            "Lighting",
+            "Tour manager",
+            "Technical director",
+        )
     roles = await store.find(StaffRole, group_id=group_id) if group_id else []
     choices = [*user.profile.get("roles", []), *common, *(role.name for role in roles)]
     return list(dict.fromkeys(role_display(name, user.language) for name in choices))[:24]

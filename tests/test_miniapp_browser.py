@@ -771,6 +771,18 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     [...document.querySelectorAll('.timing-wheel button[aria-pressed=true]')]
                        .map(button => button.textContent).join(':') === '07:00'
                 """)
+                await browser.wait("""
+                    !document.querySelector('.timing-wheel.positioning') &&
+                    document.activeElement.textContent === 'Готово' &&
+                    [...document.querySelectorAll('.timing-wheel')].every(wheel => {
+                      const selected = wheel.querySelector('button[aria-pressed=true]');
+                      const box = wheel.getBoundingClientRect();
+                      const choice = selected.getBoundingClientRect();
+                      const center = box.top + box.height / 2;
+                      return Math.abs(center - choice.top - choice.height / 2) < 2;
+                    }) &&
+                    !document.querySelector('[name=start]').value
+                """)
                 assert await browser.js("""
                     [...document.querySelectorAll('.timing-wheels > :last-child button')]
                       .map(button => button.textContent).join(',')
@@ -1160,8 +1172,6 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     " return page?.naturalWidth > page?.naturalHeight; })()"
                 )
                 assert await browser.js("document.querySelector('.pdf-viewer-pager').hidden")
-                await browser.js("window.nativeBack()")
-                await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
                 bot = SimpleNamespace(send_media_group=AsyncMock())
                 await browser.js("""
                     window.pdfChatTransitions = [];
@@ -1170,7 +1180,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     telegram.openTelegramLink = url => window.pdfChatTransitions.push(url);
                     telegram.close = () => window.pdfChatTransitions.push('close');
                 """)
-                await browser.click_named(".shared-tools button", "Отправить в личный чат")
+                await browser.click_named(".pdf-viewer-actions button", "Отправить в личный чат")
                 assert await browser.js("window.pdfChatTransitions.length === 0")
                 await process_catalog_request(engine, bot=bot)
                 await browser.wait(
@@ -1183,6 +1193,8 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     "close",
                 ]
                 assert len(bot.send_media_group.await_args.args[1]) == 2
+                await browser.js("window.nativeBack()")
+                await browser.wait("document.querySelector('.pdf-form')?.offsetHeight > 0")
                 await browser.click_named(".shared-tools button", "Закрыть экспорт")
                 await browser.click_named("#workspace-content button", "Экспорт")
                 await browser.wait(
@@ -1276,7 +1288,9 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     tabs.includes('Актуальные песни') && tabs.includes('🗑️ Архив песен') &&
                     getComputedStyle(song).textDecorationLine === 'none' &&
                     getComputedStyle(duration).whiteSpace === 'nowrap' &&
-                    song.querySelector('.repertoire-song-icon').textContent === '✎'
+                    song.querySelector('.repertoire-song-icon').textContent === '✎' &&
+                    [...document.querySelectorAll('.repertoire-letter h3')]
+                        .map(heading => heading.textContent).join('') === 'КМ'
                 """)
                 await browser.js("""
                     document.getElementById('repertoire-query').value = 'Kometa';
@@ -1284,18 +1298,17 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 """)
                 await browser.wait("document.querySelectorAll('.workspace-list a').length === 1")
                 await browser.js("document.querySelector('.workspace-list a').click()")
-                await browser.wait(
-                    "document.querySelector('.song-details')?.innerText.includes('110')"
-                )
-                await browser.js(
-                    "Array.from(document.querySelectorAll('#workspace-content button'))"
-                    ".find(b => b.textContent === 'Копировать').click()"
-                )
                 await browser.wait("document.getElementById('song-dialog').open")
-                assert await browser.js("document.getElementById('song-title').value") == ""
+                assert await browser.js("document.getElementById('song-title').value") == "Комета"
                 assert await browser.js("document.getElementById('song-duration').value") == "03:38"
+                assert await browser.js("""
+                    document.querySelector('#song-bpm').value === '110' &&
+                    document.querySelector('#song-lights').offsetHeight > 0 &&
+                    !document.querySelector('#song-extra').open &&
+                    !document.querySelector('#song-comment').offsetHeight
+                """)
                 await browser.js("""
-                    document.getElementById('song-title').value = 'Комета акустика';
+                    document.getElementById('song-bpm').value = '111';
                     document.getElementById('song-form').requestSubmit();
                 """)
                 await process_catalog_request(engine)
@@ -1304,7 +1317,6 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                     " === 'Репертуар обновлён.'"
                 )
                 assert not await browser.js("document.getElementById('song-dialog').open")
-                await browser.click_back("К списку песен")
                 await browser.wait(
                     "document.getElementById('repertoire-query')?.value === 'Kometa'"
                 )

@@ -4,6 +4,8 @@ import sys
 
 from sqlalchemy import text
 
+from setlist_bot.domain.staff_roles import RoleIndex
+
 
 def alembic(database_url, *args, check=True):
     return subprocess.run(
@@ -32,8 +34,19 @@ async def test_migration_round_trip_and_schema_match(database_url, engine):
                 text("SELECT title, aliases FROM professional_roles WHERE key='rf'")
             )
         ).one()
+        director = (
+            await connection.execute(
+                text(
+                    "SELECT key, title, aliases FROM professional_roles "
+                    "WHERE key='technical_director'"
+                )
+            )
+        ).one()
     assert role.title == "РЧ менеджер"
     assert {"радиотехник", "RF manager", "rf technician"}.issubset(role.aliases)
+    vocabulary = RoleIndex([(director.key, director.title, director.aliases)])
+    assert vocabulary.profile_choice("тех. директор")[0] == "Технический директор"
+    assert vocabulary.profile_choice("тех. директор", "en")[0] == "Technical director"
 
 
 async def test_article_default_retains_audited_mono_and_all_performance_data(

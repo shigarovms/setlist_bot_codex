@@ -241,6 +241,7 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
   border-radius: 12px;
 }
 #song-extra > .import-fields { padding-block-start: 4px; }
+#song-extra:not([open]) > .import-fields { display: none; }
 .workspace-nav,
 .toolbar {
   display: grid;
@@ -351,10 +352,18 @@ fieldset, form { min-inline-size: 0; max-inline-size: 100%; }
   font-variant-numeric: tabular-nums;
 }
 .workspace-list.repertoire-songs:not(:empty) {
+  margin-block: 0;
   gap: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel);
+}
+.repertoire-letter { margin-block: var(--control-gap) var(--section-gap); }
+.repertoire-letter h3 {
+  margin: 0 0 4px;
+  padding-inline: 11px;
+  font-size: 0.875rem;
+  color: var(--button);
 }
 .repertoire-songs li { min-inline-size: 0; padding: 0; border: 0; background: transparent; }
 .repertoire-songs li + li { border-block-start: 1px solid var(--line); border-radius: 0; }
@@ -616,7 +625,15 @@ header h1.performance-title { font-size: clamp(23px, 6vw, 28px); }
 .pdf-palette button[value="white"] span { color: #111; }
 .pdf-palette button[aria-pressed="true"] span::before { content: "✓"; }
 .pdf-viewer { display: grid; gap: 10px; min-width: 0; }
+.pdf-viewer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--control-gap);
+}
+.pdf-viewer-actions button { min-width: 0; white-space: normal; }
 .pdf-viewer-back { justify-self: start; }
+.pdf-viewer-send { justify-self: end; }
 .pdf-viewer > h2 { margin: 0; }
 .pdf-viewer-stage {
   display: grid;
@@ -1394,9 +1411,11 @@ pre {
   padding: 88px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
 }
+.timing-wheel.positioning { scroll-snap-type: none; }
 .timing-wheel button {
   display: block;
   inline-size: 100%;

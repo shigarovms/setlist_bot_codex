@@ -39,7 +39,6 @@ const words = withBotLabels("app", {
     historyEmpty: "Пока нет доступных версий или прошлых выступлений.",
     backDraft: "К черновику",
     shorter: "запас", longer: "дольше на", onTarget: "ровно по плану",
-    repertoireSong: "Песня в репертуаре",
     back: "Вернуться к боту",
     pause: "пауза", addPauseBottom: "Добавить паузу",
     older: "История", editorOptions: "Опции", emptyHistoryHint: "(взять из прошлого выступления)",
@@ -81,7 +80,7 @@ const words = withBotLabels("app", {
     editSong: "Редактировать песню", addSong: "+ Добавить новую песню",
     songRestored: "Песня восстановлена в репертуаре.",
     songTitle: "Название *", songDuration: "Длительность ММ:СС *", songExtra: "Дополнительно",
-    songLights: "Цвета / свет", songComment: "Комментарий",
+    songLights: "Цвета", songComment: "Комментарий",
     songAliases: "Альтернативные названия — по одному на строку",
     songScope: "Меняется запись репертуара, поэтому правка отразится во всех её вхождениях в рабочих сет-листах. Правки участника требуют одобрения администратора.",
     songSave: "Сохранить", songPending: "Запрос сохраняется ботом…",
@@ -124,7 +123,6 @@ const words = withBotLabels("app", {
     historyEmpty: "No versions or past performances are available yet.",
     backDraft: "Back to draft",
     shorter: "remaining", longer: "over by", onTarget: "on target",
-    repertoireSong: "Song in repertoire",
     back: "Back to bot",
     pause: "pause", addPauseBottom: "Add a pause",
     older: "History", editorOptions: "Options", emptyHistoryHint: "(use a past performance)",
@@ -164,7 +162,7 @@ const words = withBotLabels("app", {
     editSong: "Edit song", addSong: "+ Add new song",
     songRestored: "Song restored to the repertoire.",
     songTitle: "Title *", songDuration: "Duration MM:SS *", songExtra: "More details",
-    songLights: "Colors / lighting", songComment: "Comment",
+    songLights: "Colors", songComment: "Comment",
     songAliases: "Alternative titles — one per line",
     songScope: "This updates the repertoire entry and all its occurrences in working setlists. Member edits require administrator approval.",
     songSave: "Save", songPending: "The bot is saving your request…",
@@ -943,14 +941,14 @@ async function openSong(id = null, workspace = null, mode = "edit", creation = n
     songCreation = creation;
     if (workspace) lang = workspace.language;
     const source = id ? await songApi("song", { song_id: id }) : null;
-    editingSong = mode === "copy" ? null : source;
-    fillSong(mode === "copy" ? { ...source, title: "", aliases: [] } : source ?? creation);
-    $("song-extra").open = Boolean(source);
+    editingSong = source;
+    fillSong(source ?? creation);
+    $("song-extra").open = false;
     lockSongFields(mode === "restore");
     songLabels();
     $("song-error").textContent = "";
     $("song-dialog-title").textContent = t(
-      mode === "copy" ? "copySong" : mode === "restore" ? "restoreSong" : id ? "repertoireSong" : "addSong",
+      mode === "restore" ? "restoreSong" : id ? "editSong" : "addSong",
     );
     $("song-submit").textContent = songActionLabel();
     $("song-delete").textContent = workspace?.archiveLabel ?? t("songDelete");

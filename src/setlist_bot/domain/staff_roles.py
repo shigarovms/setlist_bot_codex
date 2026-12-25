@@ -68,6 +68,10 @@ ROLES = {
     "production": ("Продакшн-менеджер", "продакшн менеджер|production manager"),
     "stage": ("Стейдж-менеджер", "стейдж|менеджер сцены|stage manager"),
     "director": ("Концертный директор", "директор коллектива|concert director"),
+    "technical_director": (
+        "Технический директор",
+        "тех. директор|тех директор|техдир|technical director",
+    ),
     "administrator": ("Администратор коллектива", "администратор группы|band administrator"),
     "rigger": ("Риггер", "такелажник|rigger|rigging technician"),
     "stagehand": ("Рабочий сцены", "сценический рабочий|stagehand|сценраб"),
@@ -86,11 +90,21 @@ SOUND_ROLES = {"foh", "mon", "audio_tech", "system", "rf", "playback"}
 AMBIGUOUS = {"фон", "tm", "тм", "техник", "инженер", "оператор"}
 GENERAL_SOUND = {"ru": "Звукорежиссёр", "en": "Sound engineer"}
 RF_TITLE = {"ru": ROLES["rf"][0], "en": "RF manager"}
+TECHNICAL_DIRECTOR_TITLE = {"ru": ROLES["technical_director"][0], "en": "Technical director"}
 
 
 def role_display(name: str, language: str) -> str:
-    if normalize(name) in ("радиотехник", "рч менеджер", "rf manager"):
+    key = normalize(name)
+    if key in ("радиотехник", "рч менеджер", "rf manager"):
         return RF_TITLE.get(language, RF_TITLE["ru"])
+    if key in (
+        "технический директор",
+        "тех. директор",
+        "тех директор",
+        "техдир",
+        "technical director",
+    ):
+        return TECHNICAL_DIRECTOR_TITLE.get(language, TECHNICAL_DIRECTOR_TITLE["ru"])
     return name
 
 

@@ -231,6 +231,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   const staffing = band && (view === "staff-contacts" ? "contacts" : view === "staff-lineups" ? "lineups" : "");
   const staffRecord = staffing && workspaceParams.get("record");
   const song = workspaceParams.get("song") || "";
+  let directSongOpened = false;
   const proposals = repertoire && workspaceParams.get("proposals") === "1";
   const importing = repertoire && workspaceParams.get("import") === "1";
   const music = repertoire && workspaceParams.get("music") === "1";
@@ -791,16 +792,19 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       }));
     }
   }
-  function songButton(label, admin, id = null, mode = "edit") {
-    const button = element("button", t(label), { type: "button" });
-    button.addEventListener("click", () => openSong(id, {
+  function openRepertoireSong(admin, id, mode) {
+    return openSong(id, {
       api: catalogApi,
       language,
       admin,
       archiveLabel: t("archiveSong"),
       refresh: load,
       status: message => { status.textContent = message; },
-    }, mode));
+    }, mode);
+  }
+  function songButton(label, admin, id = null, mode = "edit") {
+    const button = element("button", t(label), { type: "button" });
+    button.addEventListener("click", () => openRepertoireSong(admin, id, mode));
     return button;
   }
   function showPerformances(data) {
@@ -1082,12 +1086,17 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       const actions = element("div", "", { class: "toolbar" });
       if (data.song.archived && data.admin)
         actions.append(songButton("restoreSong", true, data.song.id, "restore"));
-      if (!data.song.archived) actions.append(songButton("editSong", data.admin, data.song.id));
-      actions.append(songButton("copySong", data.admin, data.song.id, "copy"));
+      if (!data.song.archived) {
+        actions.append(songButton("editSong", data.admin, data.song.id));
+        if (!directSongOpened) {
+          directSongOpened = true;
+          void openRepertoireSong(data.admin, data.song.id, "edit");
+        }
+      }
       content.append(actions);
       return;
     }
-    const empty = !query && !page && !data.songs.length;
+    const empty = !query && !data.page && !data.songs.length;
     const heading = element("div", "", { class: "workspace-heading" });
     heading.append(element("h2", t("repertoire")));
     const bulk = data.admin && archived === "0" ? [
@@ -1123,18 +1132,32 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       content.append(actions);
     }
     if (!data.songs.length) status.textContent = t(query ? "noMatches" : "noSongs");
-    const list = element("ul", "", { class: "workspace-list repertoire-songs" });
+    const groups = new Map();
     for (const row of data.songs) {
+      const first = Array.from(row.title.trim())[0] ?? "";
+      const initial = /^\p{L}$/u.test(first) ? first.toLocaleUpperCase(language).replace("Ё", "Е") : "#";
+      if (!groups.has(initial)) {
+        const id = "repertoire-letter-" + groups.size;
+        const section = element("section", "", { class: "repertoire-letter", "aria-labelledby": id });
+        const list = element("ul", "", { class: "workspace-list repertoire-songs" });
+        section.append(element("h3", initial, { id }), list);
+        content.append(section);
+        groups.set(initial, list);
+      }
       const item = element("li", "");
-      const link = element("a", "", { href: repertoireUrl(band, { archived, page, query, song: row.id }) });
+      const link = element("a", "", { href: repertoireUrl(band, { archived, page: data.page, query, song: row.id }) });
       link.append(element("span", row.title, { class: "repertoire-song-title" }),
         element("span", row.duration, { class: "repertoire-song-duration" }),
         element("span", archived === "0" ? "✎" : "›", { class: "repertoire-song-icon", "aria-hidden": "true" }));
+      if (archived === "0") link.addEventListener("click", event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void openRepertoireSong(data.admin, row.id, "edit");
+      });
       item.append(link);
-      list.append(item);
+      groups.get(initial).append(item);
     }
-    content.append(list);
-    showPages(data.has_next, (index) => repertoireUrl(band, { archived, page: index, query }));
+    showPages(data.has_next, (index) => repertoireUrl(band, { archived, page: index, query }), data.page);
     if (data.admin && data.pending_proposals) {
       const nav = element("nav", "", { class: "workspace-nav" });
       nav.append(withCount(element("a", t("proposals"), { href: repertoireUrl(band, { proposals: true }) }),

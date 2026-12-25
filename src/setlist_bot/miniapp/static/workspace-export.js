@@ -472,7 +472,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   const downloads = el("div", "", { class: "toolbar workspace-pdf-downloads" });
   const check = el("button", t.retry, { hidden: "", type: "button" });
   const urls = [];
-  let pending = null, working = false;
+  let pending = null, working = false, viewerSend;
 
   const audience = select(fields, "workspace-pdf-audience", t.audience,
     [["musicians", t.musicians], ["lights", t.lights], ["all", t.all]], options.audience ?? "musicians");
@@ -593,11 +593,15 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     }, 180);
   }
 
-  function openViewer(result) {
+  function openViewer(result, appearance) {
     fields.hidden = true;
     viewer.hidden = false;
     if (dialogTitle) dialogTitle.hidden = true;
+    const actions = el("div", "", { class: "pdf-viewer-actions" });
     const back = el("button", "← " + t.back, { type: "button", class: "pdf-viewer-back" });
+    viewerSend = el("button", t.send, { type: "button", class: "primary pdf-viewer-send" });
+    viewerSend.addEventListener("click", () => begin({ ...appearance, delivery: "telegram" }));
+    actions.append(back, viewerSend);
     const stage = el("div", "", { class: "pdf-viewer-stage" });
     const image = el("img", "", { alt: t.preview, hidden: "" });
     const status = el("p", "", { role: "status" });
@@ -612,6 +616,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     back.addEventListener("click", () => {
       clearImage();
       viewer.replaceChildren();
+      viewerSend = null;
       viewer.hidden = true;
       fields.hidden = false;
       if (dialogTitle) dialogTitle.hidden = false;
@@ -633,7 +638,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     retry.addEventListener("click", show);
     pager.append(previous, position, next);
     stage.append(image, status, retry);
-    viewer.replaceChildren(back, el("h2", t.preview), versions, stage, pager);
+    viewer.replaceChildren(actions, el("h2", t.preview), versions, stage, pager);
     versions.hidden = result.audience !== "all";
     back.focus();
     void show();
@@ -675,6 +680,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
   async function process() {
     if (!pending || working) return;
     working = fields.disabled = true;
+    if (viewerSend) viewerSend.disabled = true;
     check.hidden = true;
     message.textContent = t.waiting;
     try {
@@ -701,7 +707,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
         }
       } else if (result.delivery === "preview") {
         message.textContent = "";
-        openViewer(result);
+        openViewer(result, pending.payload);
       }
       else if (result.export) {
         const targets = result.audience === "all" ? ["musicians", "lights"] : [result.audience];
@@ -726,6 +732,7 @@ export function mountPdfExport({ root, dialog, message, options, language, versi
     } finally {
       working = false;
       fields.disabled = !!pending;
+      if (viewerSend) viewerSend.disabled = !!pending;
       check.hidden = !pending;
     }
   }

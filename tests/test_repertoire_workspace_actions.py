@@ -7,7 +7,14 @@ from test_miniapp import settings, signed
 from test_miniapp_catalog import payload
 from test_telegram import FakeTelegram
 
-from setlist_bot.domain.entities import DeploymentIdentity, Group, Membership, Outbox, PersonalDraft
+from setlist_bot.domain.entities import (
+    DeploymentIdentity,
+    Group,
+    Membership,
+    Outbox,
+    PersonalDraft,
+    Song,
+)
 from setlist_bot.infrastructure.database import PostgresUnitOfWork
 from setlist_bot.main import deliver_one_outbox
 from setlist_bot.miniapp.app import create_app
@@ -30,6 +37,32 @@ async def get(client, actor, operation, status=200, **params):
     result = await response.json()
     assert response.status == status, result
     return result
+
+
+async def test_repertoire_uses_one_page_until_the_display_limit(engine, world):
+    band = str(world.group.id)
+    async with PostgresUnitOfWork(engine) as uow:
+        uow.store.add(DeploymentIdentity(bot_id=1110437563, environment="sandbox"))
+        for index in range(25):
+            uow.store.add(
+                Song(group_id=world.group.id, title=f"Якорь {index:03d}", duration_seconds=180)
+            )
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        small = await get(client, 2, "repertoire", band=band)
+        assert len(small["songs"]) == 26 and not small["has_next"]
+        async with PostgresUnitOfWork(engine) as uow:
+            for index in range(25, 120):
+                uow.store.add(
+                    Song(group_id=world.group.id, title=f"Якорь {index:03d}", duration_seconds=180)
+                )
+            uow.store.add(Song(group_id=world.group.id, title="01 Интро", duration_seconds=10))
+        first = await get(client, 2, "repertoire", band=band)
+        second = await get(client, 2, "repertoire", band=band, page="1")
+        restored = await get(client, 2, "repertoire", band=band, page="6")
+        assert len(first["songs"]) == 120 and first["has_next"]
+        assert first["songs"][0]["title"] == "Комета"
+        assert [row["title"] for row in second["songs"]] == ["Якорь 119", "01 Интро"]
+        assert not second["has_next"] and second["page"] == 1 and restored == second
 
 
 async def test_repertoire_mutations_and_decisions_share_the_bot_queue(engine, world):

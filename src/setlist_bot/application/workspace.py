@@ -27,9 +27,10 @@ from setlist_bot.domain.entities import (
     now,
 )
 from setlist_bot.domain.participation import OPEN_INVITATIONS
-from setlist_bot.domain.rules import AppError, clock, flat_content, is_pause, totals
+from setlist_bot.domain.rules import AppError, clock, flat_content, is_pause, normalize, totals
 
 PAGE_SIZE = 20
+REPERTOIRE_PAGE_SIZE = 120
 INVITATION_PRIORITIES = {
     "reconfirm": 0,
     "pending": 1,
@@ -308,7 +309,14 @@ class Workspace:
             if query
             else await catalog.list_songs(group_id, archived=archived)
         )
-        start = page * PAGE_SIZE
+
+        def alphabetical(song: Song) -> tuple[bool, str, UUID]:
+            title = normalize(song.title)
+            return not title[:1].isalpha(), title, song.id
+
+        songs.sort(key=alphabetical)
+        page = min(page, max(0, (len(songs) - 1) // REPERTOIRE_PAGE_SIZE))
+        start = page * REPERTOIRE_PAGE_SIZE
         pending_proposals = (
             len(await self.store.find(CatalogProposal, group_id=group_id, status="pending"))
             if membership.role == "admin"
@@ -317,10 +325,11 @@ class Workspace:
         return {
             **context,
             "pending_proposals": pending_proposals,
-            "has_next": start + PAGE_SIZE < len(songs),
+            "page": page,
+            "has_next": start + REPERTOIRE_PAGE_SIZE < len(songs),
             "songs": [
                 {"id": str(song.id), "title": song.title, "duration": clock(song.duration_seconds)}
-                for song in songs[start : start + PAGE_SIZE]
+                for song in songs[start : start + REPERTOIRE_PAGE_SIZE]
             ],
         }
 

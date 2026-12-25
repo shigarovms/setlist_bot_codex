@@ -266,8 +266,8 @@ async def test_admin_dictionary_forms_are_signed_audited_and_readonly_guarded(en
         form = next(f for f in Forms(page).forms if f["action"].startswith("/actions/role_save/"))
         fields = {
             **form["data"],
-            "title": "Технический директор",
-            "aliases": "technical director\nтехдир",
+            "title": "Координатор площадки",
+            "aliases": "venue coordinator\nкоординатор сцены",
         }
         response = await browser.post(
             form["action"], data={**fields, "proof": "0" * 64}, allow_redirects=False
@@ -278,7 +278,7 @@ async def test_admin_dictionary_forms_are_signed_audited_and_readonly_guarded(en
         duplicate = await browser.post(form["action"], data=fields, allow_redirects=False)
         assert duplicate.status == 303 and "duplicate" in duplicate.headers["Location"]
     async with PostgresUnitOfWork(engine) as uow:
-        assert len(await uow.store.find(ProfessionalRole, title="Технический директор")) == 1
+        assert len(await uow.store.find(ProfessionalRole, title="Координатор площадки")) == 1
         assert len(await uow.store.find(AdminAudit, action="role_save")) == 1
     config = config.model_copy(update={"read_only": True})
     async with TestClient(

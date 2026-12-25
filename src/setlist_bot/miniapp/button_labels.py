@@ -16,7 +16,6 @@ BOT_BUTTONS = {
         "draft": "open_editor",
         "proposals": "context_proposals",
         "editSong": "song_row_edit",
-        "copySong": "song_copy",
         "archiveSong": "song_archive",
         "restoreSong": "song_unarchive",
         "approve": "approve_button",
@@ -187,7 +186,6 @@ BOT_BUTTONS = {
         "songDelete": "song_archive",
         "restoreSong": "song_unarchive",
         "requestAccess": "request_admin_access",
-        "copySong": "song_copy",
         "cancel": "cancel_button",
     },
 }

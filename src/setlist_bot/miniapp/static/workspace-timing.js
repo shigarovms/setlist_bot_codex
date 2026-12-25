@@ -158,38 +158,56 @@ function timeWheel(title, value, initial, optional, t, apply) {
   steps.sort((a, b) => a - b);
   const minute = wheel(t.minute, steps, minutes);
   const actions = element("div", "", { class: "toolbar" });
-  actions.append(button(t.close, () => dialog.close()), button(t.setTime, () => {
+  const done = button(t.setTime, () => {
     apply(`${format(hour.value())}:${format(minute.value())}`);
     dialog.close();
-  }, true));
+  }, true);
+  // Keep the dialog's autofocus from scrolling the first wheel option into view.
+  done.autofocus = true;
+  actions.append(button(t.close, () => dialog.close()), done);
   if (optional && value) actions.append(button(t.clearTime, () => { apply(""); dialog.close(); }));
   dialog.append(element("h2", title), wheels, actions);
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   dialog.showModal();
+  done.focus({ preventScroll: true });
   hour.setInitial();
   minute.setInitial();
 
   function wheel(label, values, initial) {
     const column = element("div");
-    const options = element("div", "", { class: "timing-wheel", role: "group", "aria-label": label });
+    const options = element("div", "", { class: "timing-wheel positioning", role: "group", "aria-label": label });
+    let active = values.indexOf(initial);
     const choices = values.map((number, index) => button(format(number), () => {
+      select(index);
       options.scrollTop = offset(index);
     }));
     const offset = index => choices[index].offsetTop - (options.clientHeight - choices[index].offsetHeight) / 2;
-    const index = () => Math.max(0, Math.min(values.length - 1,
-      Math.round((options.scrollTop - offset(0)) / choices[0].offsetHeight)));
-    const selected = () => {
+    function select(index) {
+      active = index;
       for (const [position, choice] of choices.entries())
-        choice.setAttribute("aria-pressed", String(position === index()));
-    };
-    options.addEventListener("scroll", selected, { passive: true });
+        choice.setAttribute("aria-pressed", String(position === active));
+    }
+    options.addEventListener("scroll", () => {
+      if (options.classList.contains("positioning")) return;
+      const position = Math.round((options.scrollTop - offset(0)) / choices[0].offsetHeight);
+      select(Math.max(0, Math.min(values.length - 1, position)));
+    }, { passive: true });
     options.append(...choices);
     column.append(element("p", label), options);
     wheels.append(column);
+    select(active);
     return {
-      value: () => values[index()],
-      setInitial: () => { options.scrollTop = offset(values.indexOf(initial)); selected(); },
+      value: () => values[active],
+      setInitial: () => {
+        options.scrollTop = offset(active);
+        // WebKit can defer the opening layout and autofocus scroll until the first frame.
+        requestAnimationFrame(() => {
+          if (!dialog.open) return;
+          options.scrollTop = offset(active);
+          options.classList.remove("positioning");
+        });
+      },
     };
   }
 }
