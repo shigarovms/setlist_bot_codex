@@ -918,6 +918,40 @@ class PostgresStore:
             ).all()
         )
 
+    async def approved_concert_ids(self, concert_ids: set[UUID]) -> set[UUID]:
+        if not concert_ids:
+            return set()
+        setlists = metadata.tables["setlists"]
+        query = select(setlists.c.concert_id).where(
+            setlists.c.concert_id.in_(concert_ids), setlists.c.approved.is_(True)
+        )
+        return set((await self.session.scalars(query)).all())
+
+    async def accepted_replacement_sources(self, source_ids: set[UUID]) -> set[UUID]:
+        if not source_ids:
+            return set()
+        replacements, invites, concerts = (
+            metadata.tables[name] for name in ("staff_replacements", "gig_invitations", "concerts")
+        )
+        current = e.now()
+        query = (
+            select(replacements.c.source_id)
+            .join(concerts, concerts.c.id == replacements.c.concert_id)
+            .join(invites, invites.c.replacement_id == replacements.c.id)
+            .where(
+                replacements.c.source_id.in_(source_ids),
+                replacements.c.status == "pending",
+                replacements.c.expires_at > current,
+                invites.c.group_id == replacements.c.group_id,
+                invites.c.concert_id == concerts.c.id,
+                invites.c.status == "accepted",
+                invites.c.expires_at > current,
+                invites.c.date == concerts.c.date,
+                invites.c.concert_epoch == concerts.c.lifecycle_version,
+            )
+        )
+        return set((await self.session.scalars(query)).all())
+
     async def roster_invitations(self, group_id: UUID, concert_id: UUID) -> list[e.GigInvitation]:
         return await self._invitation_projection(group_id=group_id, concert_id=concert_id)
 

@@ -19,12 +19,9 @@ from setlist_bot.domain.entities import (
     GigInvitation,
     Group,
     Membership,
-    Setlist,
     Song,
     SongAlias,
-    StaffReplacement,
     User,
-    now,
 )
 from setlist_bot.domain.participation import OPEN_INVITATIONS
 from setlist_bot.domain.rules import AppError, clock, flat_content, is_pause, normalize, totals
@@ -105,14 +102,8 @@ class Workspace:
                     for row in await self.store.find(Membership, group_id=group_id)
                 ),
             }
-        events = {event.id: event for event, _ in rows[:PAGE_SIZE]}
-        marks = await self.invitation_marks(group, events) if events and not past else {}
-        approved = {
-            row.concert_id
-            for row in await self.store.find(Setlist, group_id=group_id, approved=True)
-            if row.concert_id in events
-        }
-        visible = await self.store.visible_concert_ids(self.user.id, group.id) if events else set()
+        shown = rows[:PAGE_SIZE]
+        visible = await self.store.visible_concert_ids(self.user.id, group.id) if shown else set()
         assigned = []
         if (
             member.role != "admin"
@@ -120,7 +111,7 @@ class Workspace:
             and not past
             and page == 0
         ):
-            if not events:
+            if not shown:
                 visible = await self.store.visible_concert_ids(self.user.id, group.id)
             assigned = [
                 event
@@ -140,55 +131,58 @@ class Workspace:
                 {"id": str(event.id), "label": concert_label(event, self.user.language)}
                 for event in assigned
             ],
-            "performances": [
-                {
-                    "id": str(row.id),
-                    "date": row.date.isoformat(),
-                    "title": row.title,
-                    "city": row.city,
-                    "approved": row.id in approved and row.id in visible and not mark.get("answer"),
-                    "setlist_access": row.id in visible and not mark.get("answer"),
-                    **mark,
-                }
-                for row in events.values()
-                for mark in (marks.get(row.id, {}),)
-            ],
+            "performances": await self.performance_cards(shown, visible, upcoming=not past),
         }
 
+    async def performance_cards(
+        self, rows: list[tuple[Concert, Group]], visible: set[UUID], *, upcoming: bool
+    ) -> list[dict[str, Any]]:
+        events = {event.id: (event, group) for event, group in rows}
+        marks = await self.invitation_marks(events) if upcoming and events else {}
+        accessible = {
+            event_id
+            for event_id in events.keys() & visible
+            if not marks.get(event_id, {}).get("answer")
+        }
+        approved = await self.store.approved_concert_ids(accessible)
+        return [
+            {
+                "id": str(event.id),
+                "band_id": str(group.id),
+                "band": group.name,
+                "date": event.date.isoformat(),
+                "title": event.title,
+                "city": event.city,
+                "approved": event.id in approved,
+                "setlist_access": event.id in accessible,
+                **marks.get(event.id, {}),
+            }
+            for event, group in rows
+        ]
+
     async def invitation_marks(
-        self, group: Group, events: dict[UUID, Concert]
+        self, events: dict[UUID, tuple[Concert, Group]]
     ) -> dict[UUID, dict[str, Any]]:
         invitations: dict[UUID, GigInvitation] = {}
         marks: dict[UUID, dict[str, Any]] = {}
-        personal = await self.store.personal_invitations(
-            self.user.id, group_id=group.id, concert_ids=set(events)
-        )
+        personal = await self.store.personal_invitations(self.user.id, concert_ids=set(events))
         personal.sort(key=lambda row: (INVITATION_PRIORITIES.get(row.status, 5), row.id))
         for invite in personal:
-            event = events[invite.concert_id]
+            event, group = events[invite.concert_id]
             if (
                 event.id not in invitations
+                and invite.group_id == group.id
                 and invite.status in OPEN_INVITATIONS | {"confirmed"}
                 and Staffing.valid(invite, event, group)
             ):
                 invitations[event.id] = invite
-        if not invitations:
-            return marks
-        replacements = {
-            row.source_id: row
-            for row in await self.store.find(StaffReplacement, group_id=group.id, status="pending")
-            if row.concert_id in events and row.expires_at > now()
-        }
+        replacements = await self.store.accepted_replacement_sources(
+            {invite.id for invite in invitations.values() if invite.status == "confirmed"}
+        )
         for event_id, invite in invitations.items():
             state = invite.status
             if state == "confirmed":
-                replacement = replacements.get(invite.id)
-                if not replacement or not any(
-                    candidate.replacement_id == replacement.id
-                    and candidate.status == "accepted"
-                    and Staffing.valid(candidate, events[event_id], group)
-                    for candidate in await self.store.roster_invitations(group.id, event_id)
-                ):
+                if invite.id not in replacements:
                     continue
                 state = "accepted"
             marks[event_id] = {

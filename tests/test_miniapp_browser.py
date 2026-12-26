@@ -482,6 +482,9 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
     public_launch = launch_mode == "public"
     if launch_mode == "workspace":
         monkeypatch.setattr("setlist_bot.application.workspace.today", lambda: date(2026, 12, 31))
+        monkeypatch.setattr(
+            "setlist_bot.application.workspace_gigs.today", lambda: date(2026, 12, 31)
+        )
     async with PostgresUnitOfWork(engine) as uow:
         from setlist_bot.application.catalog import Catalog
 
@@ -572,6 +575,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
                 BackButton:{show:()=>{},onClick:fn=>{window.nativeBack=fn}},
                 onEvent:(name,fn)=>{if(name==='themeChanged') window.themeChange=fn},
                 ready:()=>{},expand:()=>{},
+                disableVerticalSwipes:()=>{window.contentSwipesDisabled=true},
                 openTelegramLink:url=>{window.openedTelegramChat=url},
                 close:()=>{window.testClosed=true},
                 isVersionAtLeast:()=>true,setBackgroundColor:color=>{window.nativeBackground=color},
@@ -607,6 +611,7 @@ async def test_phone_editor_drag_history_pause_save_and_live_themes(
             )
             if launch_mode == "workspace":
                 await browser.wait("document.querySelectorAll('.workspace-list a').length === 2")
+                assert await browser.js("window.contentSwipesDisabled === true")
                 assert await browser.js("""
                     const placeholder = document.querySelector('.band-name');
                     document.querySelector('.band-list').dataset.nameFont === 'loading'
@@ -2625,6 +2630,7 @@ async def browser_performance_cards(browser, engine, world, origin):
         for event in (approved, draft):
             await invite_fixture_member(uow.store, event, world.member)
         await invite_fixture_member(uow.store, incoming, world.member, status="pending")
+        personal = await invite_fixture_member(uow.store, incoming, world.admin, status="pending")
     script = await browser.call(
         "Page.addScriptToEvaluateOnNewDocument",
         {"source": "window.Telegram.WebApp.initData = " + json.dumps(signed(actor=2))},
@@ -2691,6 +2697,43 @@ async def browser_performance_cards(browser, engine, world, origin):
         assert await browser.js("!document.querySelector('.needs-answer')")
     finally:
         await browser.call("Page.removeScriptToEvaluateOnNewDocument", script)
+
+    await browser.call("Page.navigate", {"url": f"{origin}/miniapp/?workspace=1&view=my-gigs"})
+    await browser.click_menu("🎸 Выступления моих коллективов")
+    await browser.wait(f"!!document.querySelector('.performance-row[href*=\"{personal.id}\"]')")
+    assert await browser.js("""
+        const managed = [...document.querySelectorAll('.band-performances li')]
+            .filter(item => item.querySelector('.performance-caption')
+                ?.textContent.includes('Карточки выступлений'));
+        managed.length === 3 &&
+            !!managed[0].querySelector('.approved-setlist') &&
+            managed[1].querySelector('button.performance-setlist')
+                .textContent.includes('Открыть редактор') &&
+            managed[1].querySelector('.performance-year').textContent === '2027' &&
+            managed[2].querySelector('.needs-answer').textContent === 'Ответить на приглашение' &&
+            managed[2].querySelector('.needs-answer').href === managed[2].firstChild.href
+    """)
+    await browser.js(f"document.querySelector('.needs-answer[href*=\"{personal.id}\"]').click()")
+    await browser.wait(
+        "document.querySelector('#workspace-content > h2')?.textContent === 'Приглашение на вечер'"
+    )
+    await browser.click_back("К выступлениям")
+    draft_button = f"document.querySelector('.performance-row[href*=\"{draft.id}\"] + button')"
+    await browser.wait(f"!!{draft_button}")
+    await browser.js(f"{draft_button}.click()")
+    await browser.wait(
+        "location.search.includes('view=draft') && "
+        "document.getElementById('event')?.textContent.includes('Фестиваль музыки')"
+    )
+    await browser.js("window.nativeBack()")
+    approval_link = f"document.querySelector('.approved-setlist[href*=\"{approved.id}\"]')"
+    await browser.wait(f"!!{approval_link}")
+    await browser.js(f"{approval_link}.click()")
+    await browser.wait(
+        "!!document.querySelector('#shared-list') && location.hash === '#shared-list'"
+    )
+    await browser.click_back("К выступлениям")
+    await browser.wait(f"!!{approval_link}")
 
 
 async def browser_draft_paste(browser, engine, world, origin):

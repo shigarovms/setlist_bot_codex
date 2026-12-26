@@ -54,7 +54,7 @@ function button(label, click, primary = false) {
   return node;
 }
 
-export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, timingUrl, historyUrl, returnUrl, request, requestFor, managedUrl, options, refresh, status }) {
+export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, timingUrl, historyUrl, returnUrl, request, requestFor, options, refresh, status }) {
   const t = words[language];
   const statusLabel = value => t[value === "confirmed" ? "confirmedStatus" : value] || t.inactive;
 
@@ -185,18 +185,6 @@ export function showGigs({ root, data, language, dateText, invitationUrl, setlis
     return;
   }
 
-  if (data.managed) {
-    if (!data.managed.length) root.append(el("p", t.empty));
-    const list = el("ul", "", { class: "workspace-list" });
-    for (const row of data.managed) {
-      const item = el("li");
-      item.append(el("a", [row.band, row.title].filter(Boolean).join(" · "), { href: managedUrl(row) }),
-        el("p", [dateText(row.date), row.city].filter(Boolean).join(" · ")));
-      list.append(item);
-    }
-    root.append(list);
-    return;
-  }
   if (!data.invitations.length) root.append(el("p", t.empty));
   const list = el("ul", "", { class: "workspace-list" });
   for (const row of data.invitations) {

@@ -261,6 +261,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     const origin = invitation && invitationBand ? invitationOrigin(invitationBand, invitationPast, invitationPage) : "";
     return `${bandUrl(null, "0", index)}&${target}${scheduleOrigin}${origin}`;
   }
+  const managedInvitationParent = gigInvitation && gigSection === "managed" ? gigsUrl("managed", page) : null;
   const timingBack = () => workspaceParams.get("invitation")
     ? gigsUrl(gigSection, page, workspaceParams.get("invitation"))
     : workspaceParams.get("from") === "notification" ? homeUrl()
@@ -269,14 +270,15 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
   function performanceParent() {
     return managedPage === null ? bandUrl(band, past, page) : gigsUrl("managed", managedPage);
   }
-  function withManagedOrigin(url) {
-    return managedPage === null ? url : `${url}&from=managed&managed_page=${encodeURIComponent(managedPage)}${scheduleOrigin}`;
+  function withManagedOrigin(url, index = managedPage) {
+    return index === null ? url : `${url}&from=managed&managed_page=${encodeURIComponent(index)}${scheduleOrigin}`;
   }
   function parentPage() {
     if (fromInbox) return [inboxLabel(language, "back"), allInboxUrl()];
     if (gigs) {
       if (gigSetlist) return [gigLabel(language, "back"), gigsUrl(gigSection, page, gigInvitation)];
       if (gigInvitation && bandInvitationParent) return [t("performances"), bandInvitationParent];
+      if (managedInvitationParent) return [t("performances"), managedInvitationParent];
       if (gigInvitation) return [gigLabel(language, "title"), gigsUrl(gigSection, page)];
       if (scheduleSettings || ["managed", "invitations"].includes(gigSection))
         return [gigLabel(language, "title"), gigsUrl()];
@@ -743,6 +745,12 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       }
       if (gigSection === "managed" || gigSection === "invitations") content.append(element("h2", label(gigSection)));
     }
+    if (data.managed) {
+      if (!data.managed.length) content.append(element("p", label("empty")));
+      showPerformanceCards(data.managed, data, true);
+      showPages(data.has_next, index => gigsUrl("managed", index));
+      return;
+    }
     showGigs({
       root: content, data, language, dateText, refresh: load,
       invitationUrl: (id, status) => gigSection === "history" && status !== "confirmed"
@@ -750,10 +758,9 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       setlistUrl: gigsUrl(gigSection, page, gigInvitation, true),
       timingUrl: row => `${bandUrl(row.band_id, "0", page)}&view=timing&performance=${row.performance}&invitation=${row.id}&section=${gigSection}${scheduleOrigin}${invitationBand ? invitationOrigin(invitationBand, invitationPast, invitationPage) : ""}`,
       historyUrl: gigsUrl("history"),
-      returnUrl: bandInvitationParent,
+      returnUrl: bandInvitationParent || managedInvitationParent,
       request: gigApi, options: () => api("export_options", { invitation: gigInvitation }),
       requestFor: invitation => (operation, payload, method) => gigApi(operation, payload, method, invitation),
-      managedUrl: row => `${performanceUrl(row.band_id, row.id, "0", 0)}&from=managed&managed_page=${page}${scheduleOrigin}`,
       status: message => { status.textContent = message; },
     });
     if (!gigInvitation) showPages(data.has_next, index => gigsUrl(gigSection, index));
@@ -846,6 +853,12 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       content.append(assigned);
     }
     if (!starting && !data.performances.length && !status.textContent) status.textContent = t("noPerformances");
+    showPerformanceCards(data.performances, data);
+    if (!data.can_edit_draft && data.performances.length)
+      content.append(element("p", t("restricted")));
+    showPages(data.has_next, (index) => bandUrl(band, past, index));
+  }
+  function showPerformanceCards(rows, data, managed = false) {
     const list = element("ul", "", { class: "workspace-list band-performances" });
     const invitationLabels = {
       pending: "pendingInvitation", reconfirm: "reconfirmInvitation",
@@ -854,7 +867,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     const shortDate = new Intl.DateTimeFormat(language, {
       day: "numeric", month: "short", timeZone: "UTC",
     });
-    for (const row of data.performances) {
+    for (const row of rows) {
       const item = element("li", "");
       const dateLabel = dateText(row.date);
       const { day, month } = Object.fromEntries(
@@ -866,13 +879,15 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         element("span", month.replace(/\.$/, ""), { "aria-hidden": "true" }));
       if (Number(year) !== data.current_year)
         date.append(element("span", year, { class: "performance-year", "aria-hidden": "true" }));
-      const eventUrl = performanceUrl(band, row.id, past, page);
-      const href = row.invitation ? gigsUrl("invitations", 0, row.invitation) + invitationOrigin(band, past, page) : eventUrl;
+      const eventUrl = managed ? withManagedOrigin(performanceUrl(row.band_id, row.id, "0", 0), page)
+        : performanceUrl(band, row.id, past, page);
+      const href = !row.invitation ? eventUrl : managed ? gigsUrl("managed", page, row.invitation)
+        : gigsUrl("invitations", 0, row.invitation) + invitationOrigin(band, past, page);
       const card = element("a", "", { class: "performance-row", href });
       const label = invitationLabels[row.invitation_status];
       const name = element("div", "", { class: "performance-name" });
       name.append(element("h3", row.title || row.city || t("performance")));
-      const details = [row.title && row.city, label && !row.answer && t(label)].filter(Boolean);
+      const details = [managed && row.band, row.title && row.city, label && !row.answer && t(label)].filter(Boolean);
       if (details.length)
         name.append(element("span", details.join(" · "), { class: "performance-caption" }));
       card.append(date, name, element("span", "", { class: "performance-chevron", "aria-hidden": "true" }));
@@ -887,15 +902,12 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         item.append(link);
       } else if (row.setlist_access && data.can_edit_draft) {
         const button = element("button", t("draft"), { type: "button", class: "performance-setlist" });
-        button.addEventListener("click", () => openDraft(row.id, button));
+        button.addEventListener("click", () => openDraft(row.id, button, managed ? row.band_id : band, managed));
         item.append(button);
       }
       list.append(item);
     }
     content.append(list);
-    if (!data.can_edit_draft && data.performances.length)
-      content.append(element("p", t("restricted")));
-    showPages(data.has_next, (index) => bandUrl(band, past, index));
   }
   function dateText(value) {
     return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(value));
@@ -1251,15 +1263,16 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (pages.childElementCount) content.append(pages);
   }
   let opening = false;
-  async function openDraft(performanceId, button) {
+  async function openDraft(performanceId, button, groupId = band, managed = false) {
     if (opening) return;
     opening = true;
     button.disabled = true;
     status.textContent = t("loading");
     try {
-      const { session } = await api("open_draft", { band, performance: performanceId }, "POST");
+      const { session } = await api("open_draft", { band: groupId, performance: performanceId }, "POST");
       const parent = `&performance=${encodeURIComponent(performanceId)}${performance ? "" : "&draft_from=list"}`;
-      const destination = withManagedOrigin(`${bandUrl(band, past, page)}&view=draft${parent}`);
+      const url = `${bandUrl(groupId, past, managed ? 0 : page)}&view=draft${parent}`;
+      const destination = withManagedOrigin(url, managed ? page : managedPage);
       location.assign(`${destination}#session=${encodeURIComponent(session)}`);
     } catch (error) {
       status.textContent = error.message;

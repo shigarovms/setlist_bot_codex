@@ -8,6 +8,7 @@ from uuid import UUID
 from setlist_bot.application.ports import Store
 from setlist_bot.application.setlists import Document, Setlists
 from setlist_bot.application.staffing import OPEN, Staffing
+from setlist_bot.application.workspace import Workspace
 from setlist_bot.application.workspace_replacements import (
     active_replacements,
     replacement_data,
@@ -96,20 +97,15 @@ class WorkspaceGigs:
                 limit=size + 1,
                 admin_only=True,
             )
+            page_rows = managed[:size]
             return {
                 **context,
+                "current_year": current.year,
+                "can_edit_draft": context["can_manage"],
                 "has_next": len(managed) > size,
-                "managed": [
-                    {
-                        "id": str(event.id),
-                        "band_id": str(group.id),
-                        "band": group.name,
-                        "date": event.date.isoformat(),
-                        "title": event.title,
-                        "city": event.city,
-                    }
-                    for event, group in managed[:size]
-                ],
+                "managed": await Workspace(self.store, self.user).performance_cards(
+                    page_rows, {event.id for event, _ in page_rows}, upcoming=True
+                ),
             }
         invitations = await self.store.personal_invitations(self.user.id)
         events = {

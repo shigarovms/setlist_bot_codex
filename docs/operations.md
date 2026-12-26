@@ -158,6 +158,18 @@ uv run pytest -q tests/test_pdf.py tests/test_workspace_exports.py
 uv run pytest -q tests/test_workspace_team.py tests/test_workspace_performances.py tests/test_pdf.py tests/test_miniapp_browser.py
 ```
 
+### Проверка карточек выступлений и прокрутки на iPhone
+
+В Mini App откройте «Моё расписание → Настройки → Выступления моих коллективов».
+Сравните карточку с тем же выступлением на странице коллектива. Откройте редактор,
+утверждённый сет-лист и приглашение из общего списка. Проверьте возврат в него.
+Прокрутите список до верха свайпом по содержимому. Mini App остаётся открытым.
+Свайп за шапку Telegram сворачивает окно.
+
+```bash
+uv run pytest -q tests/test_workspace_gigs.py tests/test_performance_visibility.py tests/test_miniapp_browser.py
+```
+
 ## Развёртывание
 
 Базовый сценарий Docker Compose описан в [README](../README.md). Compose-конфигурация

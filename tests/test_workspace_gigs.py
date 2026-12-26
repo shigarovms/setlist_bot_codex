@@ -15,6 +15,7 @@ from test_workspace_exports import execute, pdf_text
 from test_workspace_shared_setlist import setup_workspace
 
 from setlist_bot.application.concert_details import ConcertDetails
+from setlist_bot.application.groups import Groups
 from setlist_bot.application.setlists import Setlists
 from setlist_bot.application.staffing import Staffing
 from setlist_bot.domain.concerts import today
@@ -63,6 +64,38 @@ async def test_personal_schedule_keeps_past_bookings_in_history(engine, world):
         ]
         card = await get(client, 3, "gig_card", invitation=history["invitations"][0]["id"])
         assert card["invitation"]["title"] == "Прошедший концерт"
+
+
+async def test_managed_cards_share_group_states_and_only_include_admin_bands(engine, world):
+    await setup_workspace(engine, world)
+    async with PostgresUnitOfWork(engine) as uow:
+        lists = Setlists(uow.store, world.admin)
+        date = today()
+        approved = await lists.create(world.group.id, date + timedelta(days=1), "Утверждённый")
+        await lists.edit_songs(world.group.id, approved.id, 0, ["Комета"])
+        await lists.approve(world.group.id, approved.id, 1)
+        draft = await lists.create(world.other.id, date + timedelta(days=2), "Черновик")
+        pending = await lists.create(world.other.id, date + timedelta(days=3), "Приглашение")
+        invitation = await invite_fixture_member(uow.store, pending, world.admin, status="pending")
+        foreign = await Groups(uow.store, world.stranger).create("Только для гостей", -300)
+        external = await Setlists(uow.store, world.stranger).create(foreign.id, date, "Гостевое")
+        await invite_fixture_member(uow.store, external, world.admin, status="pending")
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        result = await get(client, 1, "my_gigs", section="managed")
+        items = {row["id"]: row for row in result["managed"]}
+        assert result["current_year"] == date.year and result["can_edit_draft"]
+        assert items[str(approved.id)]["approved"] and items[str(approved.id)]["setlist_access"]
+        assert items[str(draft.id)]["setlist_access"] and not items[str(draft.id)]["approved"]
+        assert items[str(draft.id)]["band"] == world.other.name
+        reply = items[str(pending.id)]
+        assert reply["answer"] and reply["invitation"] == str(invitation.id)
+        assert not reply["setlist_access"] and not reply["approved"]
+        assert str(external.id) not in items
+        band_items = (await get(client, 1, "performances", band=str(world.other.id)))[
+            "performances"
+        ]
+        assert all(items[row["id"]] == row for row in band_items)
+        assert not (await get(client, 2, "my_gigs", section="managed"))["managed"]
 
 
 async def test_guest_has_only_own_invitation_and_can_read_and_export_approved_setlist(

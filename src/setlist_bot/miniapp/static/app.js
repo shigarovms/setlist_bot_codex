@@ -197,13 +197,14 @@ const workspaceDraft = session && workspaceBand && workspaceParams.get("view") =
 const parentPerformance = workspaceParams.get("performance");
 function draftParentUrl() {
   const past = workspaceParams.get("past"), page = workspaceParams.get("page");
-  if (!parentPerformance || workspaceParams.get("draft_from") === "list")
-    return bandUrl(workspaceBand, past, page);
-  const url = performanceUrl(workspaceBand, parentPerformance, past, page);
+  const fromList = !parentPerformance || workspaceParams.get("draft_from") === "list";
+  const url = fromList ? bandUrl(workspaceBand, past, page)
+    : performanceUrl(workspaceBand, parentPerformance, past, page);
   if (workspaceParams.get("from") !== "managed") return url;
-  const managed = encodeURIComponent(workspaceParams.get("managed_page") || "0");
+  const managed = workspaceParams.get("managed_page") || "0";
   const origin = workspaceParams.get("schedule_from") === "profile" ? "&schedule_from=profile" : "";
-  return `${url}&from=managed&managed_page=${managed}${origin}`;
+  if (fromList) return `${bandUrl(null, "0", managed)}&view=my-gigs&section=managed${origin}`;
+  return `${url}&from=managed&managed_page=${encodeURIComponent(managed)}${origin}`;
 }
 function status(text, error = false) {
   $("status").textContent = text;
@@ -250,6 +251,7 @@ tg?.onEvent?.("themeChanged", theme);
 systemTheme.addEventListener("change", theme);
 tg?.ready?.();
 tg?.expand?.();
+if (tg?.initData && tg.isVersionAtLeast?.("7.7")) tg.disableVerticalSwipes?.();
 async function api(operation, payload = {}, method = "GET") {
   const url = new URL(`./api/${operation}`, location.href);
   const body = { session, ...payload };
