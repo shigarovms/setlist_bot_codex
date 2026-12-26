@@ -53,11 +53,13 @@ async def test_schedule_groups_roles_and_lists_organized_events_only_for_admin(e
         assert await get(client, 3, "my_gigs", section="managed") == {
             "language": "ru",
             "can_manage": False,
+            "can_edit_draft": False,
+            "current_year": today().year,
             "has_next": False,
             "managed": [],
         }
         managed = await get(client, 1, "my_gigs", section="managed")
-        assert managed["can_manage"]
+        assert managed["can_manage"] and managed["can_edit_draft"]
         assert {row["band_id"] for row in managed["managed"]} == {
             str(world.group.id),
             str(world.other.id),
