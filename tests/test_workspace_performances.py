@@ -81,10 +81,97 @@ async def test_creation_options_only_count_past_active_performances(engine, worl
             "types": {"solo": "Сольник", "corporate": "Корпорат", "festival": "Фест"},
             "cities": ["Москва", "Казань", "Тула"],
             "lineups": [{"id": str(lineup.id), "name": "Основной"}],
+            "default_lineup": str(lineup.id),
         }
         admin = await post(client, 1, "open_repertoire", {"band": str(group)})
         preview = await step(client, engine, admin, "create", lineup="none", **form())
         assert not preview["lineup"]
+
+
+async def test_default_lineup_is_automatic_and_history_copy_takes_priority(engine, world):
+    from test_workspace_staffing import action
+
+    await setup_workspace(engine, world)
+    group_id = world.group.id
+    async with PostgresUnitOfWork(engine) as uow:
+        staff = Staffing(uow.store, world.admin)
+        role = await staff.role(group_id, "Вокал")
+        main = await staff.template(group_id, "Основной", [{"role_id": str(role.id)}])
+        past = await Setlists(uow.store, world.admin).create(
+            group_id, today() - timedelta(days=1), "Из истории"
+        )
+        earlier = await invite_fixture_member(uow.store, past, world.member)
+        earlier_slot = await uow.store.get(GigSlot, earlier.slot_id)
+    band = {"band": str(group_id)}
+    async with TestClient(TestServer(create_app(settings(engine), engine))) as client:
+        session = await post(client, 1, "open_repertoire", band)
+        assert (await step(client, engine, session, "create", **form()))["lineup"] == "Основной"
+        async with PostgresUnitOfWork(engine) as uow:
+            staff = Staffing(uow.store, world.admin)
+            other_role = await staff.role(group_id, "Световик")
+            rare = await staff.template(group_id, "Особый", [{"role_id": str(other_role.id)}])
+        assert (await step(client, engine, session, "create", **form()))["choose_lineup"]
+        await action(
+            client,
+            engine,
+            session,
+            "lineup_default",
+            target=str(main.id),
+            version=main.version,
+            enabled=True,
+        )
+        assert (await get(client, 1, "performance_options", **band))["default_lineup"] == str(
+            main.id
+        )
+        preview = await step(
+            client,
+            engine,
+            session,
+            "create",
+            **form(title="Копия выступления"),
+            source=str(past.id),
+            copy_lineup=True,
+            copy_setlist=False,
+            copy_timing=False,
+        )
+        assert preview["copied"] == ["copy_lineup"] and not preview["lineup"]
+        created = await step(client, engine, session, "confirm", preview=preview["request"])
+        async with PostgresUnitOfWork(engine) as uow:
+            slots = await uow.store.find(GigSlot, concert_id=UUID(created["performance"]))
+            assert [slot.role_id for slot in slots] == [earlier_slot.role_id]
+            assert not await uow.store.find(GigInvitation, concert_id=UUID(created["performance"]))
+        preview = await step(
+            client,
+            engine,
+            session,
+            "create",
+            **form(),
+            source=str(past.id),
+            copy_lineup=False,
+            copy_setlist=False,
+            copy_timing=False,
+        )
+        assert preview["lineup"] == "Основной" and not preview["copied"]
+        single_use = await step(client, engine, session, "create", **form(lineup=str(rare.id)))
+        assert single_use["lineup"] == "Особый"
+        assert (await step(client, engine, session, "create", **form()))["lineup"] == "Основной"
+        await action(
+            client,
+            engine,
+            session,
+            "lineup_default",
+            target=str(rare.id),
+            version=rare.version,
+            enabled=True,
+        )
+        assert (await get(client, 1, "performance_options", **band))["default_lineup"] == str(
+            rare.id
+        )
+        async with PostgresUnitOfWork(engine) as uow:
+            await Staffing(uow.store, world.admin).edit_template(rare.id, rare.version, values=[])
+        assert (await get(client, 1, "performance_options", **band))["default_lineup"] == str(
+            main.id
+        )
 
 
 async def test_copy_from_history_preserves_choices_and_creates_no_invitations(engine, world):

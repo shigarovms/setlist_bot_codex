@@ -182,8 +182,13 @@ async def test_creation_one_lineup_auto_applied_but_not_invited(engine, world):
         slots = await uow.store.find(GigSlot, concert_id=event.id, removed=False)
         assert len(slots) == 1 and slots[0].preferred_user_id == world.member.id
         assert not await uow.store.find(GigInvitation, concert_id=event.id)
-    # Explicit choice may appear in any separated field.
-    await template(engine, world, "Большой")
+    default_id, _ = await template(engine, world, "Большой")
+    async with PostgresUnitOfWork(engine) as uow:
+        default = await uow.store.get(LineupTemplate, default_id)
+        default.is_default = True
+    preview = await send("/concert 25.04 Новый клуб. Москва. 30 мин", chat=-100)
+    assert "Состав: Большой" in preview.text
+    # Explicit choice may appear in any separated field and takes priority.
     preview = await send("/concert 25.04 Малый состав. Москва. 30 мин. Новый клуб", chat=-100)
     assert "Состав: Малый" in preview.text and "Новый клуб" in preview.text
 

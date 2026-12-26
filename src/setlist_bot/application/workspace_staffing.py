@@ -71,7 +71,12 @@ class WorkspaceStaffing:
             **context,
             "has_next": len(rows) > (page + 1) * size,
             "rows": [
-                {"id": str(row.id), "name": row.name, "count": len(row.slots)}
+                {
+                    "id": str(row.id),
+                    "name": row.name,
+                    "count": len(row.slots),
+                    "is_default": row.is_default,
+                }
                 for row in rows[page * size : (page + 1) * size]
             ],
         }
@@ -156,7 +161,13 @@ class WorkspaceStaffing:
                     "suggested_profile_url": fallback_profile(chosen) if chosen else None,
                 }
             )
-        return {"id": str(row.id), "version": row.version, "name": row.name, "rows": slots}
+        return {
+            "id": str(row.id),
+            "version": row.version,
+            "name": row.name,
+            "rows": slots,
+            "is_default": row.is_default,
+        }
 
     async def preview(self, group_id: UUID, body: dict[str, Any]) -> dict[str, Any]:
         await self.groups.access(group_id, admin=True)
@@ -191,6 +202,7 @@ class WorkspaceStaffing:
                 "lineup_update",
                 "lineup_copy",
                 "lineup_delete",
+                "lineup_default",
             ),
             "input",
         )
@@ -211,6 +223,9 @@ class WorkspaceStaffing:
         if action == "contact_preference":
             require(body.get("preference") in PREFERENCES, "input")
             command["preference"] = body["preference"]
+        if action == "lineup_default":
+            require(type(body.get("enabled")) is bool, "input")
+            command["enabled"] = body["enabled"]
         return command
 
     async def resolve(self, group_id: UUID, rows: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -254,6 +269,18 @@ class WorkspaceStaffing:
             assert row is not None
             await self.staffing.edit_template(row.id, row.version, delete=True)
             return {}
+        if action == "lineup_default":
+            assert row is not None
+            if command["enabled"]:
+                require(bool(row.slots), "input")
+                for other in await self.store.find(
+                    LineupTemplate, group_id=group_id, is_default=True
+                ):
+                    if other.id != row.id:
+                        other.is_default = False
+                await self.store.flush()
+            row.is_default = command["enabled"]
+            return {"lineup": str(row.id)}
         name = command["name"]
         if action == "lineup_update":
             assert row is not None

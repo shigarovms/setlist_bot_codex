@@ -303,6 +303,16 @@ class MiniDrafts:
                     {
                         "index": index,
                         "label": self._history_label(source["kind"], event, revision),
+                        **(
+                            {
+                                "date": event.date.isoformat(),
+                                "title": event.title,
+                                "city": event.city,
+                                "recommended": source["kind"] == "recommendation",
+                            }
+                            if source["kind"] != "version"
+                            else {}
+                        ),
                         "seconds": totals(revision.snapshot)[2],
                     }
                 )

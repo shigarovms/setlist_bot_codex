@@ -1,3 +1,5 @@
+import { performanceCard } from "./performance-card.js";
+
 const words = {
   ru: {
     title: "Входящие запросы", personal: "Мне ответить", admin: "Мне как администратору",
@@ -50,6 +52,18 @@ export function showInbox({ root, data, language, dateText, href, decision }) {
     if (!data[section].length) continue;
     const list = element("ul", "", { class: "workspace-list" });
     for (const row of data[section]) {
+      if (row.performance && row.date) {
+        const caption = [row.band, row.title && row.city, row.sender, row.subject].filter(Boolean).join(" · ");
+        const target = href(row);
+        const item = performanceCard({
+          date: row.date, title: row.title || row.city || row.band, caption, href: target, language,
+        });
+        item.append(element("a", t[row.kind], {
+          href: target, class: "performance-setlist" + (section === "personal" ? " needs-answer" : ""),
+        }));
+        list.append(item);
+        continue;
+      }
       const item = element("li", "");
       const metadata = [row.band, row.sender, row.title, row.date ? dateText(row.date) : "", row.subject].filter(Boolean);
       item.append(element("a", t[row.kind], { href: href(row) }), element("p", metadata.join(" · ")));

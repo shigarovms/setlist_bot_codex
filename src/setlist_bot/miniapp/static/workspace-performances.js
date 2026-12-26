@@ -14,6 +14,7 @@ const copy = withBotLabels("workspace-performances", {
     lineup: "Состав", source: "Шаблон", copy_timing: "Скопировать тайминг",
     copy_lineup: "Скопировать состав", copy_setlist: "Скопировать общий сет-лист",
     noLineup: "Без сохранённого состава", templateLineup: "Состав взят из шаблона",
+    pickLineup: "Выберите состав для выступления.",
     dateChanged: "При изменении даты участникам нужно будет подтвердить участие заново.",
     deletePrompt: "Выступление, его сет-листы и черновики будут скрыты. Действующие приглашения отменятся. Восстановление доступно 30 дней.",
   },
@@ -30,6 +31,7 @@ const copy = withBotLabels("workspace-performances", {
     lineup: "Lineup", source: "Template", copy_timing: "Copy schedule",
     copy_lineup: "Copy lineup", copy_setlist: "Copy shared setlist",
     noLineup: "Without a saved lineup", templateLineup: "Lineup copied from template",
+    pickLineup: "Choose a lineup for this performance.",
     dateChanged: "After changing the date, performers will need to confirm their participation again.",
     deletePrompt: "The performance, its setlists and drafts will be hidden. Active invitations will be cancelled. You can restore the performance for 30 days.",
   },
@@ -96,8 +98,9 @@ export function performanceAction({ language, action, request, readOptions, read
         const formatted = field === "date" ? dateText(value) : field === "duration" ? duration(value) : value;
         details.append(el("dt", t[field]), el("dd", formatted));
       }
-      if (action === "create" && (!result.source || result.lineup || !result.copied.includes("copy_lineup")))
-        details.append(el("dt", t.lineup), el("dd", result.lineup || t.noLineup));
+      if (action === "create")
+        details.append(el("dt", t.lineup), el("dd", result.lineup ||
+          (result.copied?.includes("copy_lineup") ? t.templateLineup : t.noLineup)));
       if (result.source) {
         details.append(el("dt", t.source), el("dd", result.source));
         for (const key of result.copied) details.append(el("dd", t[key]));
@@ -213,11 +216,27 @@ export function performanceAction({ language, action, request, readOptions, read
         fields.insertBefore(quickFields, inputFields);
       }
       let lineup;
+      let updateLineup;
       if (source || options?.lineups.length) {
+        const defaultName = options.lineups.find(row => row.id === options.default_lineup)?.name;
+        const choice = el("details", "", { class: "performance-lineup-choice" });
+        const current = el("span");
+        const summary = el("summary");
+        summary.append(current, el("span", t.back));
         lineup = el("select", "", { id: "workspace-performance-lineup" });
-        lineup.append(el("option", t.noLineup, { value: "" }));
+        lineup.setAttribute("aria-label", t.lineup);
+        lineup.append(el("option", defaultName || t.noLineup, { value: "" }));
         for (const row of options.lineups) lineup.append(el("option", row.name, { value: row.id }));
-        appendField(fields, t.lineup, lineup);
+        if (defaultName || source?.has_lineup) lineup.append(el("option", t.noLineup, { value: "none" }));
+        choice.append(summary, lineup);
+        fields.append(choice);
+        updateLineup = copyLineup => {
+          if (copyLineup) copyLineup.disabled = Boolean(lineup.value);
+          lineup.options[0].textContent = copyLineup?.checked && !copyLineup.disabled
+            ? t.templateLineup : defaultName || t.noLineup;
+          current.textContent = `${t.lineup} · ${lineup.selectedOptions[0].textContent}`;
+        };
+        lineup.addEventListener("change", () => updateLineup(copyOptions.copy_lineup));
       }
       const copyOptions = {};
       if (source) {
@@ -231,17 +250,10 @@ export function performanceAction({ language, action, request, readOptions, read
           copyOptions[key] = checkbox;
           fields.append(label);
         }
-        const copyLineup = copyOptions.copy_lineup;
-        if (copyLineup) {
-          const updateLineup = () => {
-            copyLineup.disabled = !!lineup.value;
-            lineup.options[0].textContent = copyLineup.checked ? t.templateLineup : t.noLineup;
-          };
-          lineup.addEventListener("change", updateLineup);
-          copyLineup.addEventListener("change", updateLineup);
-          updateLineup();
-        }
       }
+      const copyLineup = copyOptions.copy_lineup;
+      copyLineup?.addEventListener("change", () => updateLineup(copyLineup));
+      updateLineup?.(copyLineup);
       const actions = el("div", "", { class: "performance-actions" });
       actions.append(el("button", action === "create" ? t.reviewCreate : t.preview, { type: "submit", class: "primary" }));
       if (action === "create") {
@@ -260,7 +272,8 @@ export function performanceAction({ language, action, request, readOptions, read
             values.city = choices.city();
             values.performance_type = choices.performance_type();
           }
-          values.lineup = lineup?.value || (quick?.required ? "named" : "none");
+          values.lineup = lineup?.value || (options.default_lineup || copyLineup?.checked
+            ? "auto" : quick?.required ? "named" : "none");
         }
         if (source) {
           values.source = source.id;
@@ -321,7 +334,10 @@ export function performanceAction({ language, action, request, readOptions, read
           await onDone(result);
         } else {
           enableBody(true);
-          preview(result);
+          if (result.choose_lineup) {
+            form.querySelector(".performance-lineup-choice").open = true;
+            message.textContent = t.pickLineup;
+          } else preview(result);
         }
       } catch (error) {
         if (!attempt?.receipt && error.data && !["busy", "unavailable"].includes(error.data.error)) attempt = null;

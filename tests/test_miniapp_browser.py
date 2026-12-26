@@ -2374,7 +2374,7 @@ async def browser_guest_gig(browser, engine, world, origin):
         await browser.click_named("#workspace-content a", "Моё расписание")
         await browser.wait("!!document.querySelector('#workspace-content [href*=invitations]')")
         await browser.js("document.querySelector('#workspace-content [href*=invitations]').click()")
-        await browser.click_named(".workspace-list a", "Коллектив А · Второй концерт")
+        await browser.click_named(".performance-row h3", "Второй концерт")
         await browser.click_named("#workspace-content button", "✅ Подтвердить участие")
         await browser.click_named("dialog[open] button", "Подтвердить")
         await process_catalog_request(engine)
@@ -2396,7 +2396,11 @@ async def browser_guest_gig(browser, engine, world, origin):
         await browser.wait(
             "document.querySelector('.workspace-list')?.innerText.includes('Участие подтверждено')"
         )
-        await browser.click_named(".workspace-list a", "Коллектив А · Второй концерт")
+        assert await browser.js("""
+            document.querySelector('.performance-card .approved-setlist')?.textContent
+                .includes('Сет-лист утверждён')
+        """)
+        await browser.click_named(".performance-row h3", "Второй концерт")
         await browser.click_named("#workspace-content button", "Запросить подмену")
         await browser.js(
             "document.getElementById('replacement-candidate').value = '@StageCandidate'"

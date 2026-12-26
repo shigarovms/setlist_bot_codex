@@ -443,6 +443,7 @@ class LineupTemplate(Entity):
     name_key: str
     slots: list[dict[str, Any]] = field(default_factory=list)
     version: int = 1
+    is_default: bool = False
 
 
 @dataclass(kw_only=True)

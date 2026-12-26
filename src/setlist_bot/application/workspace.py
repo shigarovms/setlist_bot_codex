@@ -128,7 +128,13 @@ class Workspace:
             "onboarding": start,
             "has_next": len(rows) > PAGE_SIZE,
             "timing_assignments": [
-                {"id": str(event.id), "label": concert_label(event, self.user.language)}
+                {
+                    "id": str(event.id),
+                    "label": concert_label(event, self.user.language),
+                    "date": event.date.isoformat(),
+                    "title": event.title,
+                    "city": event.city,
+                }
                 for event in assigned
             ],
             "performances": await self.performance_cards(shown, visible, upcoming=not past),

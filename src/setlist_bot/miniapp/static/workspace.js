@@ -4,6 +4,7 @@ import { repertoireImport } from "./repertoire-import.js";
 import { repertoireMusic } from "./repertoire-music.js";
 import { mountSharedSetlist } from "./shared-setlist.js";
 import { inboxLabel, showInbox, showReadiness } from "./workspace-inbox.js";
+import { performanceCard } from "./performance-card.js";
 import { showTiming, timingHeading, timingLabel } from "./workspace-timing.js";
 import { performanceAction, performanceLabel } from "./workspace-performances.js";
 import { bandSettingsTitle, showBandSettings } from "./workspace-band-settings.js";
@@ -756,6 +757,9 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       invitationUrl: (id, status) => gigSection === "history" && status !== "confirmed"
         ? null : gigsUrl(gigSection, page, id),
       setlistUrl: gigsUrl(gigSection, page, gigInvitation, true),
+      setlistFor: row => gigsUrl(gigSection, page, row.id, true),
+      openEditor: (row, button) => openDraft(row.performance, button, row.band_id, "schedule"),
+      editorLabel: t("draft"),
       timingUrl: row => `${bandUrl(row.band_id, "0", page)}&view=timing&performance=${row.performance}&invitation=${row.id}&section=${gigSection}${scheduleOrigin}${invitationBand ? invitationOrigin(invitationBand, invitationPast, invitationPage) : ""}`,
       historyUrl: gigsUrl("history"),
       returnUrl: bandInvitationParent || managedInvitationParent,
@@ -847,9 +851,13 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     }
     if (!pastPage && data.timing_assignments?.length) {
       content.append(element("h3", timingLabel(language)));
-      const assigned = element("nav", "", { class: "workspace-nav" });
+      const assigned = element("ul", "", { class: "workspace-list" });
       for (const event of data.timing_assignments)
-        assigned.append(element("a", event.label, { href: `${bandUrl(band)}&view=timing&performance=${event.id}&assigned=1` }));
+        assigned.append(performanceCard({
+          date: event.date, title: event.title || event.city || t("performance"),
+          caption: event.title && event.city, language, currentYear: data.current_year,
+          href: `${bandUrl(band)}&view=timing&performance=${event.id}&assigned=1`,
+        }));
       content.append(assigned);
     }
     if (!starting && !data.performances.length && !status.textContent) status.textContent = t("noPerformances");
@@ -864,34 +872,17 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
       pending: "pendingInvitation", reconfirm: "reconfirmInvitation",
       conditional: "tentativeInvitation", accepted: "replacementInvitation",
     };
-    const shortDate = new Intl.DateTimeFormat(language, {
-      day: "numeric", month: "short", timeZone: "UTC",
-    });
     for (const row of rows) {
-      const item = element("li", "");
-      const dateLabel = dateText(row.date);
-      const { day, month } = Object.fromEntries(
-        shortDate.formatToParts(new Date(row.date)).map(({ type, value }) => [type, value]),
-      );
-      const year = row.date.slice(0, 4);
-      const date = element("time", "", { datetime: row.date, class: "performance-calendar", "aria-label": dateLabel });
-      date.append(element("span", day, { class: "performance-day", "aria-hidden": "true" }),
-        element("span", month.replace(/\.$/, ""), { "aria-hidden": "true" }));
-      if (Number(year) !== data.current_year)
-        date.append(element("span", year, { class: "performance-year", "aria-hidden": "true" }));
       const eventUrl = managed ? withManagedOrigin(performanceUrl(row.band_id, row.id, "0", 0), page)
         : performanceUrl(band, row.id, past, page);
       const href = !row.invitation ? eventUrl : managed ? gigsUrl("managed", page, row.invitation)
         : gigsUrl("invitations", 0, row.invitation) + invitationOrigin(band, past, page);
-      const card = element("a", "", { class: "performance-row", href });
       const label = invitationLabels[row.invitation_status];
-      const name = element("div", "", { class: "performance-name" });
-      name.append(element("h3", row.title || row.city || t("performance")));
       const details = [managed && row.band, row.title && row.city, label && !row.answer && t(label)].filter(Boolean);
-      if (details.length)
-        name.append(element("span", details.join(" · "), { class: "performance-caption" }));
-      card.append(date, name, element("span", "", { class: "performance-chevron", "aria-hidden": "true" }));
-      item.append(card);
+      const item = performanceCard({
+        date: row.date, title: row.title || row.city || t("performance"), caption: details.join(" · "),
+        href, language, currentYear: data.current_year,
+      });
       if (row.answer && label) {
         item.append(element("a", t(label), { href, class: "performance-setlist needs-answer" }));
       } else if (row.setlist_access && row.approved) {
@@ -902,7 +893,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
         item.append(link);
       } else if (row.setlist_access && data.can_edit_draft) {
         const button = element("button", t("draft"), { type: "button", class: "performance-setlist" });
-        button.addEventListener("click", () => openDraft(row.id, button, managed ? row.band_id : band, managed));
+        button.addEventListener("click", () => openDraft(row.id, button, managed ? row.band_id : band, managed ? "managed" : null));
         item.append(button);
       }
       list.append(item);
@@ -1005,10 +996,13 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (!data.performances.length) status.textContent = tManage("empty");
     const list = element("ul", "", { class: "workspace-list" });
     for (const row of data.performances) {
-      const item = element("li", "");
-      item.append(element("h3", row.title || dateText(row.date)),
-        element("p", [row.title ? dateText(row.date) : "", `${tManage("until")} ${dateText(row.until)}`].filter(Boolean).join(" · ")),
-        managePerformance("restore", row));
+      const item = performanceCard({
+        date: row.date, title: row.title || row.city || t("performance"), language,
+        caption: [row.title && row.city, `${tManage("until")} ${dateText(row.until)}`].filter(Boolean).join(" · "),
+      });
+      const restore = managePerformance("restore", row);
+      restore.classList.add("performance-setlist");
+      item.append(restore);
       list.append(item);
     }
     content.append(list);
@@ -1263,7 +1257,7 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     if (pages.childElementCount) content.append(pages);
   }
   let opening = false;
-  async function openDraft(performanceId, button, groupId = band, managed = false) {
+  async function openDraft(performanceId, button, groupId = band, origin = null) {
     if (opening) return;
     opening = true;
     button.disabled = true;
@@ -1271,8 +1265,9 @@ export async function showWorkspace({ api, openSong, authenticated, onBack }) {
     try {
       const { session } = await api("open_draft", { band: groupId, performance: performanceId }, "POST");
       const parent = `&performance=${encodeURIComponent(performanceId)}${performance ? "" : "&draft_from=list"}`;
-      const url = `${bandUrl(groupId, past, managed ? 0 : page)}&view=draft${parent}`;
-      const destination = withManagedOrigin(url, managed ? page : managedPage);
+      const url = `${bandUrl(groupId, past, origin ? 0 : page)}&view=draft${parent}`;
+      const destination = origin === "schedule" ? `${url}&from=schedule&schedule_page=${page}${scheduleOrigin}`
+        : withManagedOrigin(url, origin === "managed" ? page : managedPage);
       location.assign(`${destination}#session=${encodeURIComponent(session)}`);
     } catch (error) {
       status.textContent = error.message;

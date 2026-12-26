@@ -70,6 +70,7 @@ class WorkspaceInbox:
             "performance": str(event.id),
             "id": str(identifier),
             "title": event.title,
+            "city": event.city,
             "date": event.date.isoformat(),
             "past": event.date < today(),
         }

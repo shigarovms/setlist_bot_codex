@@ -37,6 +37,14 @@ REMINDER_COOLDOWN = timedelta(minutes=1)
 OPEN = OPEN_INVITATIONS
 
 
+def default_lineup(templates: list[LineupTemplate]) -> LineupTemplate | None:
+    available = [row for row in templates if row.slots]
+    return next(
+        (row for row in available if row.is_default),
+        available[0] if len(available) == 1 else None,
+    )
+
+
 class Staffing:
     def __init__(self, store: Store, user: User):
         self.store, self.user = store, user
@@ -342,6 +350,8 @@ class Staffing:
                     if item.get("user_id"):
                         await self.contact(row.group_id, role.id, UUID(item["user_id"]))
                 row.slots = [dict(item) for item in values]
+                if not values:
+                    row.is_default = False
             row.version += 1
         record_activity(self.store, self.user, "lineup_edited", row.id, deleted=delete)
         return row

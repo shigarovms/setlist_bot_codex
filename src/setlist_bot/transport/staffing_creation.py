@@ -4,6 +4,7 @@ import json
 from typing import Any
 from uuid import UUID
 
+from setlist_bot.application.staffing import default_lineup
 from setlist_bot.domain.concerts import confirmation_date
 from setlist_bot.domain.display import short_duration
 from setlist_bot.domain.entities import LineupTemplate
@@ -63,8 +64,9 @@ async def prepare(c: Controller, group_id: UUID, value: str) -> Response:
     )
     recognized, selected = recognize_performance(value, lineups)
     payload = recognized.payload()
-    if selected or len(lineups) == 1:
-        return await preview(c, group_id, payload, selected or lineups[0])
+    lineup = selected or default_lineup(lineups)
+    if lineup:
+        return await preview(c, group_id, payload, lineup)
     if not lineups:
         response = await preview(c, group_id, payload, None)
         response.buttons.insert(

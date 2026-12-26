@@ -3,6 +3,7 @@ import "./modal-scroll.js";
 import { clone, clock, total, numbered, wire, move, asText } from "./model.js";
 import { DraftPersistence } from "./persistence.js";
 import { draftPaste, draftPasteLabel } from "./draft-paste.js";
+import { performanceCard } from "./performance-card.js";
 import { bandUrl, pageBackText, performanceUrl, showWorkspace, workspaceParams, workspaceText } from "./workspace.js";
 const telegram = window.Telegram?.WebApp;
 const tg = telegram?.initData ? telegram : null,
@@ -200,6 +201,10 @@ function draftParentUrl() {
   const fromList = !parentPerformance || workspaceParams.get("draft_from") === "list";
   const url = fromList ? bandUrl(workspaceBand, past, page)
     : performanceUrl(workspaceBand, parentPerformance, past, page);
+  if (workspaceParams.get("from") === "schedule") {
+    const origin = workspaceParams.get("schedule_from") === "profile" ? "&schedule_from=profile" : "";
+    return `${bandUrl(null, "0", workspaceParams.get("schedule_page"))}&view=my-gigs&section=schedule${origin}`;
+  }
   if (workspaceParams.get("from") !== "managed") return url;
   const managed = workspaceParams.get("managed_page") || "0";
   const origin = workspaceParams.get("schedule_from") === "profile" ? "&schedule_from=profile" : "";
@@ -672,9 +677,10 @@ async function openHistory() {
   try {
     const { sources } = await api("history_menu");
     list.replaceChildren();
+    const cards = node("ul", "", "workspace-list");
     for (const source of sources) {
       const label = `${source.label} · ${clock(source.seconds)}`;
-      list.append(button(label, label, async () => {
+      const open = async () => {
         if (busy) return;
         busy = true;
         render();
@@ -687,8 +693,17 @@ async function openHistory() {
           busy = false;
           render();
         }
-      }));
+      };
+      if (source.date) {
+        cards.append(performanceCard({
+          date: source.date, title: source.title || source.city || source.label, language: lang,
+          caption: [source.recommended && (lang === "ru" ? "Рекомендуем" : "Suggested"),
+            source.title && source.city, clock(source.seconds)].filter(Boolean).join(" · "),
+          activate: open,
+        }));
+      } else list.append(button(label, label, open));
     }
+    if (cards.childElementCount) list.append(cards);
     if (!sources.length) list.textContent = t("historyEmpty");
   } catch (error) {
     list.textContent = error.message;

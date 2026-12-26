@@ -1,5 +1,6 @@
 import { withBotLabels } from "./bot-labels.js";
 import { pollRequest } from "./workspace-request-dialog.js";
+import { performanceCard } from "./performance-card.js";
 
 const words = withBotLabels("workspace-timing", {
   ru: {
@@ -73,12 +74,20 @@ export function historyButton({ language, read, select, timing = false }) {
       list.append(element("h3", heading));
       const items = element("ul", "", { class: "workspace-list" });
       for (const row of rows) {
-        const item = element("li");
-        item.append(element("p", row.label));
-        if (timing) item.append(summary(row.rows, row.date, language));
-        item.append(button(t.template, () => {
+        const item = performanceCard({
+          date: row.date, title: row.fields.title || row.fields.city || row.label,
+          caption: row.fields.title && row.fields.city, language,
+        });
+        if (timing) {
+          const schedule = element("div", "", { class: "performance-card-content" });
+          schedule.append(summary(row.rows, row.date, language));
+          item.append(schedule);
+        }
+        const use = button(t.template, () => {
           if (select(row) !== false) dialog.close();
-        }));
+        });
+        use.classList.add("performance-setlist");
+        item.append(use);
         items.append(item);
       }
       list.append(items);

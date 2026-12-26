@@ -164,6 +164,7 @@ async def asset(request: web.Request) -> web.Response:
         "modal-scroll.js": "text/javascript",
         "bot-labels.js": "text/javascript",
         "workspace.js": "text/javascript",
+        "performance-card.js": "text/javascript",
         "workspace-launch.js": "text/javascript",
         "workspace-personal-link.js": "text/javascript",
         "draft-paste.js": "text/javascript",

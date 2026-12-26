@@ -14,6 +14,8 @@ const words = withBotLabels("workspace-staffing", {
     city: "Город", substitutions: "Подмены", travel: "Выезды", about: "О себе", yes: "Да", no: "Нет",
     quick: "Вставить список ролей", quickHint: "По одной роли на строку. Например «Вокал» или «Гитара: @username».",
     deletePrompt: "Удалить этот сохранённый состав?",
+    defaultLineup: "Основной для новых выступлений", setDefault: "Сделать основным",
+    unsetDefault: "Снять отметку основного",
     preview: "Предпросмотр", back: "Изменить", save: "Сохранить", close: "Закрыть", check: "Проверить результат",
     busy: "Запрос обрабатывается…", done: "Изменения сохранены.",
   },
@@ -29,6 +31,8 @@ const words = withBotLabels("workspace-staffing", {
     city: "City", substitutions: "Substitutions", travel: "Travel", about: "About", yes: "Yes", no: "No",
     quick: "Paste a list of roles", quickHint: "Use one role per line, such as “Vocals” or “Guitar: @username”.",
     deletePrompt: "Delete this saved lineup?",
+    defaultLineup: "Default for new performances", setDefault: "Make default",
+    unsetDefault: "Clear default",
     preview: "Preview", back: "Edit", save: "Save", close: "Close", check: "Check result",
     busy: "Processing your request…", done: "Changes saved.",
   },
@@ -268,9 +272,20 @@ export function showStaffDirectory({ root, language, data, section, recordUrl, l
   }
 
   function lineupCard(row) {
-    root.append(el("h2", row.name), lineupRows(row.rows, t));
+    root.append(el("h2", row.name));
+    if (row.is_default) root.append(el("p", t.defaultLineup));
+    root.append(lineupRows(row.rows, t));
     const actions = el("div", "", { class: "toolbar" });
     const target = { target: row.id, version: row.version };
+    if (row.rows.length || row.is_default) {
+      const label = t[row.is_default ? "unsetDefault" : "setDefault"];
+      actions.append(button(label, () => {
+        const panel = modal(label);
+        panel.body.append(el("p", row.name), button(t.save, event => {
+          panel.send(event.currentTarget, { action: "lineup_default", ...target, enabled: !row.is_default });
+        }, true));
+      }));
+    }
     actions.append(button(t.editLineup, () => editLineup(row), true), button(t.copy, () => {
       const panel = modal(t.copy);
       const form = el("form", "", { class: "import-fields" });
@@ -302,7 +317,8 @@ export function showStaffDirectory({ root, language, data, section, recordUrl, l
   for (const row of data.rows) {
     const item = el("li");
     item.append(el("a", contacts ? `${row.name} · ${row.role}` : row.name, { href: recordUrl(row.id) }),
-      el("small", contacts ? t[row.preference] : `${t.roles} · ${row.count}`));
+      el("small", contacts ? t[row.preference] :
+        [`${t.roles} · ${row.count}`, row.is_default && t.defaultLineup].filter(Boolean).join(" · ")));
     list.append(item);
   }
   root.append(list);

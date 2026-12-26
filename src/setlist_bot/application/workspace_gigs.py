@@ -80,10 +80,13 @@ class WorkspaceGigs:
         return await Setlists(self.store, self.user)._read_shared(rows[0])
 
     async def listing(self, section: str, page: int, size: int) -> dict[str, Any]:
-        memberships = await self.store.find(
-            Membership, user_id=self.user.id, status="active", role="admin"
+        memberships = {
+            row.group_id: row
+            for row in await self.store.find(Membership, user_id=self.user.id, status="active")
+        }
+        admin_groups = await self.store.get_many(
+            Group, {row.group_id for row in memberships.values() if row.role == "admin"}
         )
-        admin_groups = await self.store.get_many(Group, {row.group_id for row in memberships})
         context = {
             "language": self.user.language,
             "can_manage": any(row.deleted_at is None for row in admin_groups),
@@ -153,6 +156,13 @@ class WorkspaceGigs:
                     unique[event.id] = (row, event, group, past_booking)
             selected = list(unique.values())
         shown = selected[page * size : (page + 1) * size]
+        approved = await self.store.approved_concert_ids(
+            {
+                event.id
+                for row, event, _, past_booking in shown
+                if row.status == "confirmed" and (section != "history" or past_booking)
+            }
+        )
         slots = {
             slot.id: slot
             for slot in await self.store.get_many(
@@ -170,6 +180,7 @@ class WorkspaceGigs:
         }
         return {
             **context,
+            "current_year": current.year,
             "pending_invitations": pending_invitations,
             "has_next": len(selected) > (page + 1) * size,
             "invitations": [
@@ -179,6 +190,17 @@ class WorkspaceGigs:
                     "band": group.name,
                     "title": event.title if section != "history" or past_booking else "",
                     "city": event.city if section != "history" or past_booking else "",
+                    **(
+                        {"performance": str(event.id), "band_id": str(group.id)}
+                        if section == "schedule"
+                        else {}
+                    ),
+                    "approved": row.status == "confirmed" and event.id in approved,
+                    "can_edit": section == "schedule"
+                    and group.id in memberships
+                    and (
+                        not group.admins_only_suggestions or memberships[group.id].role == "admin"
+                    ),
                     "role": roles[slots[row.slot_id].role_id],
                     "status": "inactive"
                     if section == "history"
@@ -267,6 +289,8 @@ class WorkspaceGigs:
                     "version": row.version,
                     "band": group.name,
                     "title": event.title,
+                    "date": event.date.isoformat(),
+                    "city": event.city,
                     "can_request": not pending,
                     "replacement": replacement_data(request) if request else None,
                 }

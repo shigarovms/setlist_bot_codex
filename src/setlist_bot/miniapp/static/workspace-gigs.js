@@ -3,6 +3,7 @@ import { withBotLabels } from "./bot-labels.js";
 import { clock } from "./model.js";
 import { mountPdfExport, pdfCloseLabel, pdfTitle } from "./workspace-export.js";
 import { requestDialog } from "./workspace-request-dialog.js";
+import { performanceCard } from "./performance-card.js";
 
 const words = withBotLabels("workspace-gigs", {
   ru: {
@@ -14,6 +15,8 @@ const words = withBotLabels("workspace-gigs", {
     accepted: "Подмена принята, ожидает утверждения", cancelled: "Отменено", declined: "Отклонено",
     replaced: "Передано другому исполнителю", inactive: "Приглашение закрыто",
     confirmedStatus: "Участие подтверждено",
+    respond: "Ответить на приглашение", confirmDate: "Подтвердить новую дату",
+    approvedAction: "Сет-лист утверждён",
     working: "Рабочий сет-лист", approved: "Утверждённый сет-лист",
     version: "Версия", noSongs: "Сет-лист пока пуст.", pause: "Пауза",
     close: "Закрыть", check: "Проверить результат",
@@ -30,6 +33,8 @@ const words = withBotLabels("workspace-gigs", {
     accepted: "Substitute accepted, awaiting approval", cancelled: "Cancelled", declined: "Declined",
     replaced: "Assigned to another performer", inactive: "Invitation closed",
     confirmedStatus: "Booking confirmed",
+    respond: "Respond to invitation", confirmDate: "Confirm the new date",
+    approvedAction: "Setlist approved",
     working: "Working setlist", approved: "Approved setlist",
     version: "Version", noSongs: "The setlist is empty.", pause: "Pause",
     close: "Close", check: "Check result",
@@ -48,13 +53,13 @@ function el(tag, label = "", attrs = {}) {
   return node;
 }
 
-function button(label, click, primary = false) {
-  const node = el("button", label, { type: "button", ...(primary ? { class: "primary" } : {}) });
+function button(label, click, primary = false, attrs = {}) {
+  const node = el("button", label, { type: "button", ...(primary ? { class: "primary" } : {}), ...attrs });
   node.addEventListener("click", click);
   return node;
 }
 
-export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, timingUrl, historyUrl, returnUrl, request, requestFor, options, refresh, status }) {
+export function showGigs({ root, data, language, dateText, invitationUrl, setlistUrl, setlistFor, openEditor, editorLabel, timingUrl, historyUrl, returnUrl, request, requestFor, options, refresh, status }) {
   const t = words[language];
   const statusLabel = value => t[value === "confirmed" ? "confirmedStatus" : value] || t.inactive;
 
@@ -154,12 +159,14 @@ export function showGigs({ root, data, language, dateText, invitationUrl, setlis
       root.append(el("h3", t.replacementSources));
       const choices = el("ul", "", { class: "workspace-list" });
       for (const source of row.replacement_sources) {
-        const choice = el("li");
-        choice.append(el("p", [source.band, source.title].filter(Boolean).join(" · ")));
+        const choice = performanceCard({
+          date: source.date, title: source.title || source.city || source.band, language,
+          caption: [source.title && source.city, (source.title || source.city) && source.band].filter(Boolean).join(" · "),
+        });
         if (source.can_request || source.replacement) {
           const label = t[source.replacement ? "cancelReplacement" : "requestReplacement"];
-          choice.append(button(label, () => replacement(source, row.id)));
-        } else choice.append(el("p", t.awaitingReplacement));
+          choice.append(button(label, () => replacement(source, row.id), false, { class: "performance-setlist" }));
+        } else choice.append(el("p", t.awaitingReplacement, { class: "performance-card-content" }));
         choices.append(choice);
       }
       root.append(choices);
@@ -188,15 +195,33 @@ export function showGigs({ root, data, language, dateText, invitationUrl, setlis
   if (!data.invitations.length) root.append(el("p", t.empty));
   const list = el("ul", "", { class: "workspace-list" });
   for (const row of data.invitations) {
-    const item = el("li");
-    const heading = [row.band, row.title].filter(Boolean).join(" · ");
     const href = invitationUrl(row.id, row.status);
-    item.append(href ? el("a", heading, { href }) : el("strong", heading),
-      el("p", [dateText(row.date), row.city, row.role, statusLabel(row.status)].filter(Boolean).join(" · ")));
+    const roles = [row.role, ...row.other_roles.map(role => role.role)].filter(Boolean);
+    const item = performanceCard({
+      date: row.date, title: row.title || row.city || row.band, href, language,
+      currentYear: data.current_year,
+      caption: [row.title && row.city, (row.title || row.city) && row.band,
+        roles.join(", "), statusLabel(row.status)].filter(Boolean).join(" · "),
+    });
+    if (href && ["pending", "reconfirm"].includes(row.status)) {
+      item.append(el("a", t[row.status === "pending" ? "respond" : "confirmDate"], {
+        href, class: "performance-setlist needs-answer",
+      }));
+    } else if (href && row.status === "confirmed") {
+      if (row.approved) {
+        const approved = el("a", "", { href: setlistFor(row), class: "performance-setlist approved-setlist status-ready" });
+        approved.append(el("span", "✓", { "aria-hidden": "true" }), t.approvedAction);
+        item.append(approved);
+      } else if (row.can_edit) {
+        item.append(button(editorLabel, event => openEditor(row, event.currentTarget), false, { class: "performance-setlist" }));
+      } else {
+        item.append(el("a", t.working, { href: setlistFor(row), class: "performance-setlist" }));
+      }
+    }
     if (href && row.other_roles.length) {
-      const roles = el("div", "", { class: "toolbar" });
-      for (const role of row.other_roles) roles.append(el("a", role.role, { href: invitationUrl(role.id, row.status) }));
-      item.append(roles);
+      const actions = el("div", "", { class: "toolbar performance-card-content" });
+      for (const role of row.other_roles) actions.append(el("a", role.role, { href: invitationUrl(role.id, row.status) }));
+      item.append(actions);
     }
     list.append(item);
   }

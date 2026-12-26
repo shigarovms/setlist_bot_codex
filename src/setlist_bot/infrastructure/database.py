@@ -663,7 +663,14 @@ table(
     col("name_key", String(100)),
     col("slots", JSONB),
     col("version", Integer),
+    col("is_default", Boolean, server_default="false"),
     UniqueConstraint("group_id", "name_key"),
+)
+Index(
+    "uq_lineup_templates_default",
+    metadata.tables["lineup_templates"].c.group_id,
+    unique=True,
+    postgresql_where=metadata.tables["lineup_templates"].c.is_default.is_(True),
 )
 table(
     e.StaffContact,

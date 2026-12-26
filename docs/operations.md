@@ -170,6 +170,25 @@ uv run pytest -q tests/test_workspace_team.py tests/test_workspace_performances.
 uv run pytest -q tests/test_workspace_gigs.py tests/test_performance_visibility.py tests/test_miniapp_browser.py
 ```
 
+### Проверка основного состава и единых карточек
+
+На тестовом контуре `scripts/update-sandbox-admin.sh server` применяет миграцию
+`71e39c4da820`. В коллективе с одним сохранённым составом откройте «Новое
+выступление» и проверьте его имя в строке «Состав». После добавления второго
+состава назначьте один из них основным. Выберите другой в одном выступлении
+через «Изменить» и проверьте, что при следующем создании снова указан основной.
+
+Создайте выступление из истории и проверьте предпоказ с включённым и выключенным
+«Скопировать состав». После создания убедитесь, что состав перенесён и
+приглашения можно отправить отдельно. На iPhone сравните оформление и действия
+в «Моём расписании», истории приглашений, корзине и выборе шаблонов.
+
+Для локальной проверки нужны Chromium и отдельная база с суффиксом `_test`.
+
+```bash
+uv run pytest -q tests/test_workspace_performances.py tests/test_workspace_staffing.py tests/test_workspace_gigs.py tests/test_lineup_workflows.py tests/test_miniapp_browser.py
+```
+
 ## Развёртывание
 
 Базовый сценарий Docker Compose описан в [README](../README.md). Compose-конфигурация

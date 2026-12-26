@@ -10,7 +10,7 @@ from setlist_bot.application.concert_details import PRESET_TYPES, ConcertDetails
 from setlist_bot.application.groups import Groups
 from setlist_bot.application.ports import Store
 from setlist_bot.application.setlists import Setlists
-from setlist_bot.application.staffing import Staffing
+from setlist_bot.application.staffing import Staffing, default_lineup
 from setlist_bot.application.trash import RETENTION, Trash
 from setlist_bot.application.workspace_timing import WorkspaceTiming
 from setlist_bot.application.workspace_timing import version as timing_version
@@ -143,12 +143,13 @@ class WorkspacePerformances:
         for city in ("Москва", "Санкт-Петербург"):
             if len(cities) < 3 and normalize(city) not in counts:
                 cities.append(city)
+        lineups = await self.lineups(group_id)
+        default = default_lineup(lineups)
         return {
             "types": PRESET_TYPES,
             "cities": cities,
-            "lineups": [
-                {"id": str(row.id), "name": row.name} for row in await self.lineups(group_id)
-            ],
+            "lineups": [{"id": str(row.id), "name": row.name} for row in lineups],
+            "default_lineup": str(default.id) if default else None,
         }
 
     async def history(
@@ -297,6 +298,7 @@ class WorkspacePerformances:
                 {
                     "id": str(row.id),
                     "title": row.title,
+                    "city": row.city,
                     "label": concert_label(row, self.user.language),
                     "date": row.date.isoformat(),
                     "epoch": row.lifecycle_version,
@@ -338,9 +340,17 @@ class WorkspacePerformances:
                 fields = parsed.payload()
             else:
                 fields = command["fields"]
+            source = (
+                await self.template(group_id, UUID(command["source"]))
+                if "source" in command
+                else None
+            )
+            copy_lineup = bool(
+                source and command["copy_lineup"] and await self.source_slots(source)
+            )
             if preferred == "auto":
-                lineup = named or (lineups[0] if len(lineups) == 1 else None)
-                if lineup is None and len(lineups) > 1:
+                lineup = named or (None if copy_lineup else default_lineup(lineups))
+                if lineup is None and not copy_lineup and len(lineups) > 1:
                     return {
                         "choose_lineup": True,
                         "lineups": [{"id": str(row.id), "name": row.name} for row in lineups],
@@ -353,8 +363,7 @@ class WorkspacePerformances:
             if lineup:
                 change["lineup"] = {"id": str(lineup.id), "version": lineup.version}
             result: dict[str, Any] = {"fields": fields, "lineup": lineup.name if lineup else ""}
-            if "source" in command:
-                source = await self.template(group_id, UUID(command["source"]))
+            if source is not None:
                 for key in ("source", "copy_timing", "copy_lineup", "copy_setlist"):
                     change[key] = command[key]
                 change["stamp"] = await self.source_stamp(source, change)
@@ -362,7 +371,7 @@ class WorkspacePerformances:
                 copied = []
                 if change["copy_timing"] and source.timing.get("rows"):
                     copied.append("copy_timing")
-                if change["copy_lineup"] and lineup is None and await self.source_slots(source):
+                if copy_lineup and lineup is None:
                     copied.append("copy_lineup")
                 if change["copy_setlist"]:
                     snapshot, _, _ = await Setlists(self.store, self.user).read(group_id, source.id)
